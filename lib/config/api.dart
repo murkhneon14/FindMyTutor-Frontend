@@ -83,4 +83,14 @@ class ApiConfig {
   static String bannerImpression(String id) =>
       '$baseUrl/api/banners/$id/impression';
   static String bannerClick(String id) => '$baseUrl/api/banners/$id/click';
+
+  // Teacher Verification endpoints
+  static String get teacherVerificationStatus =>
+      '$baseUrl/api/teacher-verification';
+  static String teacherVerificationUpload(String documentType) =>
+      '$baseUrl/api/teacher-verification/documents/$documentType';
+  static String get teacherVerificationSubmit =>
+      '$baseUrl/api/teacher-verification/submit';
+  static String teacherVerificationDownload(String documentType) =>
+      '$baseUrl/api/teacher-verification/documents/$documentType/file';
 }

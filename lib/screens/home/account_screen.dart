@@ -17,6 +17,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../services/subscription_service.dart';
 import '../../models/subscription_model.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'teacher_verification_screen.dart';
 
 class AccountScreen extends StatefulWidget {
   const AccountScreen({super.key});
@@ -500,6 +501,19 @@ class _AccountScreenState extends State<AccountScreen> {
                   }
                 },
                 isPremium: true,
+              ),
+            // Teacher verification — only shown to teachers
+            if (_user != null && _user!['role'] == 'teacher')
+              _buildMenuItem(
+                Icons.verified_user_outlined,
+                'Teacher Verification',
+                'Upload documents & get verified',
+                () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) => const TeacherVerificationScreen(),
+                  ),
+                ).then((_) => _bootstrap()),
               ),
             _buildMenuItem(
               Icons.help_outline,
