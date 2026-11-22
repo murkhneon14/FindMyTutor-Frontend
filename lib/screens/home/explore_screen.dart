@@ -1,4 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'dart:async';
+import 'dart:math' as math;
 import '../../config/theme.dart';
 import '../../models/subject.dart';
 import 'package:geolocator/geolocator.dart';
@@ -18,6 +21,13 @@ import '../../services/banner_service.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../widgets/location_drift_banner.dart';
 import '../../widgets/glossy_3d_button.dart';
+import '../../models/teacher_verification_model.dart';
+import '../../services/teacher_verification_service.dart';
+import 'teacher_verification_screen.dart';
+import 'study_shelf_books.dart';
+import 'study_book_reader_screen.dart';
+import 'study_newspaper_card.dart';
+import 'study_playlist_carousel.dart';
 
 class ExploreScreen extends StatefulWidget {
   const ExploreScreen({super.key});
@@ -27,9 +37,15 @@ class ExploreScreen extends StatefulWidget {
 }
 
 class _ExploreScreenState extends State<ExploreScreen>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
+  static const Color _royalNavy = Color(0xFF3B1017);
+  static const Color _royalPlum = Color(0xFF8E202B);
+  static const Color _royalGold = Color(0xFFE8C66E);
+  static const Color _royalCanvas = Color(0xFFFFF8F1);
+
   late TabController _tabController;
   late PageController _bannerController;
+  late AnimationController _lightsController;
   final TextEditingController _searchController = TextEditingController();
   final ChatService _chatService = ChatService();
   Position? _currentLocation;
@@ -46,18 +62,49 @@ class _ExploreScreenState extends State<ExploreScreen>
   String? _currentUserId;
   String? _currentUserName;
   String? _userRole; // Track user role (teacher/student)
+  final List<Map<String, dynamic>> _featuredProfiles = [];
+  bool _loadingFeaturedProfiles = false;
+  bool _hasPremiumAccess = false;
+  TeacherVerification? _teacherVerification;
+  String? _teacherVerificationStatus;
+  bool _isTeacherVerificationBannerDismissed = false;
   int _currentBannerPage = 0;
   int _unreadNotificationCount = 0;
   List<Map<String, dynamic>> _liveBanners = [];
+  bool _isLoadingBanners = false;
   String? _selectedStateForBanner;
   List<dynamic>? _storedProfileCoordinates; // GeoJSON [lon, lat] from profile
   final List<String> _indianStates = [
-    'Andhra Pradesh', 'Arunachal Pradesh', 'Assam', 'Bihar', 'Chhattisgarh',
-    'Goa', 'Gujarat', 'Haryana', 'Himachal Pradesh', 'Jharkhand', 'Karnataka',
-    'Kerala', 'Madhya Pradesh', 'Maharashtra', 'Manipur', 'Meghalaya', 'Mizoram',
-    'Nagaland', 'Odisha', 'Punjab', 'Rajasthan', 'Sikkim', 'Tamil Nadu',
-    'Telangana', 'Tripura', 'Uttar Pradesh', 'Uttarakhand', 'West Bengal',
-    'Delhi', 'Jammu and Kashmir'
+    'Andhra Pradesh',
+    'Arunachal Pradesh',
+    'Assam',
+    'Bihar',
+    'Chhattisgarh',
+    'Goa',
+    'Gujarat',
+    'Haryana',
+    'Himachal Pradesh',
+    'Jharkhand',
+    'Karnataka',
+    'Kerala',
+    'Madhya Pradesh',
+    'Maharashtra',
+    'Manipur',
+    'Meghalaya',
+    'Mizoram',
+    'Nagaland',
+    'Odisha',
+    'Punjab',
+    'Rajasthan',
+    'Sikkim',
+    'Tamil Nadu',
+    'Telangana',
+    'Tripura',
+    'Uttar Pradesh',
+    'Uttarakhand',
+    'West Bengal',
+    'Delhi',
+    'Jammu and Kashmir',
   ];
 
   final List<Subject> _subjects = [
@@ -102,6 +149,13 @@ class _ExploreScreenState extends State<ExploreScreen>
           'https://images.unsplash.com/photo-1603126857599-f6e157fa2fe6?w=800',
       tutorCount: 143,
       color: const Color(0xFF06B6D4),
+    ),
+    Subject(
+      name: 'Biology',
+      imageUrl:
+          'https://images.unsplash.com/photo-1530026405186-ed1f139313f8?w=800',
+      tutorCount: 138,
+      color: const Color(0xFF4CAF50),
     ),
     Subject(
       name: 'Geography',
@@ -166,8 +220,13 @@ class _ExploreScreenState extends State<ExploreScreen>
     super.initState();
     _tabController = TabController(length: 2, vsync: this);
     _bannerController = PageController(viewportFraction: 0.9);
+    _lightsController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 2200),
+    )..repeat(reverse: true);
     _getCurrentLocation();
     _loadCurrentUser();
+    _loadPremiumStatus();
     _loadUnreadNotificationCount();
     _startAutoScroll();
   }
@@ -230,6 +289,8 @@ class _ExploreScreenState extends State<ExploreScreen>
               teacherProfile is Map &&
               teacherProfile.isNotEmpty) {
             userRole = 'teacher';
+            _teacherVerificationStatus = teacherProfile['verificationStatus']
+                ?.toString();
             // Extract stored location coordinates for drift check
             final coords = teacherProfile['location']?['coordinates'];
             if (coords is List && coords.length == 2) {
@@ -249,8 +310,7 @@ class _ExploreScreenState extends State<ExploreScreen>
           // Save to SharedPreferences for future use
           if (userId != null) await prefs.setString('user_id', userId);
           if (userName != null) await prefs.setString('user_name', userName);
-          if (userEmail != null)
-            await prefs.setString('user_email', userEmail);
+          if (userEmail != null) await prefs.setString('user_email', userEmail);
           if (userRole != null) await prefs.setString('user_role', userRole);
 
           print(
@@ -275,6 +335,231 @@ class _ExploreScreenState extends State<ExploreScreen>
     }
 
     print('User role loaded: $_userRole');
+    if (userRole == 'teacher') {
+      _loadTeacherVerificationStatus();
+    }
+    if (_currentLocation != null) _loadFeaturedProfiles();
+  }
+
+  Future<void> _loadFeaturedProfiles() async {
+    if (_userRole == null ||
+        _currentLocation == null ||
+        _loadingFeaturedProfiles) {
+      return;
+    }
+
+    _loadingFeaturedProfiles = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final token = prefs.getString('auth_token');
+      if (token == null) return;
+
+      final isTeacher = _userRole == 'teacher';
+      final response = await http
+          .post(
+            Uri.parse(
+              isTeacher ? ApiConfig.nearbyStudents : ApiConfig.nearbyTeachers,
+            ),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+            body: jsonEncode({
+              'latitude': _currentLocation!.latitude,
+              'longitude': _currentLocation!.longitude,
+              'radius': 25,
+              'page': 1,
+              'limit': 40,
+            }),
+          )
+          .timeout(const Duration(seconds: 12));
+
+      if (response.statusCode != 200 || response.body.trim().startsWith('<')) {
+        return;
+      }
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      final rawProfiles = isTeacher
+          ? data['students'] ?? const []
+          : data['tutors'] ?? data['teachers'] ?? const [];
+      if (rawProfiles is! List) return;
+
+      final profiles = rawProfiles
+          .whereType<Map>()
+          .map((teacher) => Map<String, dynamic>.from(teacher))
+          .where(_isUserPremium)
+          .toList();
+      if (!mounted) return;
+      setState(() {
+        _featuredProfiles
+          ..clear()
+          ..addAll(profiles.take(12));
+      });
+    } catch (e) {
+      debugPrint('Featured premium profile load failed: $e');
+    } finally {
+      if (mounted) setState(() => _loadingFeaturedProfiles = false);
+    }
+  }
+
+  Future<void> _loadPremiumStatus() async {
+    final isPremium = await SubscriptionService().isPremiumUser();
+    if (mounted) setState(() => _hasPremiumAccess = isPremium);
+  }
+
+  void _openSearchTab() {
+    _tabController.animateTo(
+      1,
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  Future<void> _submitExploreSearch(String query) async {
+    final value = query.trim();
+    if (value.isEmpty) {
+      _openSearchTab();
+      return;
+    }
+    await _searchBySubject(value);
+  }
+
+  Future<void> _loadTeacherVerificationStatus() async {
+    final result = await TeacherVerificationService().getStatus();
+    if (!mounted || result['success'] != true) return;
+    setState(() {
+      _teacherVerification = result['verification'] as TeacherVerification;
+      _teacherVerificationStatus = _teacherVerification!.status;
+    });
+  }
+
+  Future<void> _openTeacherVerification() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => const TeacherVerificationScreen(),
+      ),
+    );
+    if (mounted) _loadTeacherVerificationStatus();
+  }
+
+  Widget? _buildTeacherVerificationBanner() {
+    final verification = _teacherVerification;
+    final status = verification?.status ?? _teacherVerificationStatus;
+    if (_isTeacherVerificationBannerDismissed ||
+        _userRole != 'teacher' ||
+        status == null ||
+        status == 'verified') {
+      return null;
+    }
+
+    final isUnderReview = status == 'pending_review';
+    final needsChanges = status == 'changes_requested' || status == 'rejected';
+    final title = isUnderReview
+        ? 'Verification in progress'
+        : needsChanges
+        ? 'Update your verification'
+        : 'Get teacher verified';
+    final subtitle = isUnderReview
+        ? 'Your documents are being reviewed'
+        : needsChanges
+        ? 'Review your documents and submit updates'
+        : 'Build trust with students by verifying your profile';
+    final actionLabel = isUnderReview
+        ? 'View'
+        : needsChanges
+        ? 'Update'
+        : 'Start';
+
+    return SafeArea(
+      top: false,
+      bottom: false,
+      child: Container(
+        width: double.infinity,
+        margin: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF0FBDD),
+          borderRadius: BorderRadius.circular(18),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 42,
+              height: 42,
+              decoration: BoxDecoration(
+                color: const Color(0xFFDDF5B4),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                isUnderReview
+                    ? Icons.hourglass_top_rounded
+                    : Icons.verified_user_outlined,
+                color: const Color(0xFF75B820),
+                size: 24,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF1C2733),
+                    ),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    subtitle,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFF65717D),
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            ElevatedButton(
+              onPressed: _openTeacherVerification,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFFA5E943),
+                foregroundColor: const Color(0xFF17212B),
+                elevation: 0,
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(24),
+                ),
+              ),
+              child: Text(actionLabel),
+            ),
+            const SizedBox(width: 2),
+            IconButton(
+              tooltip: 'Dismiss verification banner',
+              onPressed: () =>
+                  setState(() => _isTeacherVerificationBannerDismissed = true),
+              visualDensity: VisualDensity.compact,
+              constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+              padding: EdgeInsets.zero,
+              icon: Icon(
+                Icons.close_rounded,
+                size: 16,
+                color: const Color(0xFF1C2733).withOpacity(.48),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _loadUnreadNotificationCount() async {
@@ -294,6 +579,28 @@ class _ExploreScreenState extends State<ExploreScreen>
     _loadUnreadNotificationCount();
   }
 
+  Widget _buildLocationIcon() {
+    return Container(
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        border: Border.all(color: _royalGold.withOpacity(0.55), width: 1),
+        color: Colors.white.withOpacity(0.07),
+      ),
+      child: IconButton(
+        tooltip: _currentLocation == null ? 'Set location' : 'Refresh location',
+        onPressed: _isLoadingLocation ? null : _getCurrentLocation,
+        color: _royalGold,
+        icon: _isLoadingLocation
+            ? const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : const Icon(Icons.location_on_outlined),
+      ),
+    );
+  }
+
   Widget _buildNotificationIcon() {
     return Stack(
       clipBehavior: Clip.none,
@@ -301,15 +608,13 @@ class _ExploreScreenState extends State<ExploreScreen>
         Container(
           decoration: BoxDecoration(
             shape: BoxShape.circle,
-            border: Border.all(
-              color: AppTheme.primaryColor.withOpacity(0.2),
-              width: 2,
-            ),
+            border: Border.all(color: _royalGold.withOpacity(0.55), width: 1),
+            color: Colors.white.withOpacity(0.07),
           ),
           child: IconButton(
             icon: const Icon(Icons.notifications_outlined),
             onPressed: _showNotificationsSheet,
-            color: AppTheme.primaryColor,
+            color: _royalGold,
             tooltip: 'Notifications',
           ),
         ),
@@ -325,7 +630,9 @@ class _ExploreScreenState extends State<ExploreScreen>
               ),
               constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
               child: Text(
-                _unreadNotificationCount > 99 ? '99+' : '$_unreadNotificationCount',
+                _unreadNotificationCount > 99
+                    ? '99+'
+                    : '$_unreadNotificationCount',
                 style: const TextStyle(
                   color: Colors.white,
                   fontSize: 10,
@@ -343,6 +650,7 @@ class _ExploreScreenState extends State<ExploreScreen>
   void dispose() {
     _tabController.dispose();
     _bannerController.dispose();
+    _lightsController.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -357,6 +665,7 @@ class _ExploreScreenState extends State<ExploreScreen>
         });
         // Fetch nearby banners once we have location
         _fetchNearbyBanners();
+        _loadFeaturedProfiles();
       }
     } catch (e) {
       print('Error getting location: $e');
@@ -373,7 +682,8 @@ class _ExploreScreenState extends State<ExploreScreen>
       print('⚠️ Location and state are null — skipping banner fetch');
       return;
     }
-    
+
+    if (mounted) setState(() => _isLoadingBanners = true);
     try {
       final banners = await BannerService.getNearbyBanners(
         latitude: _currentLocation?.latitude,
@@ -397,6 +707,8 @@ class _ExploreScreenState extends State<ExploreScreen>
       }
     } catch (e) {
       print('❌ Error fetching banners: $e');
+    } finally {
+      if (mounted) setState(() => _isLoadingBanners = false);
     }
   }
 
@@ -440,7 +752,8 @@ class _ExploreScreenState extends State<ExploreScreen>
   }
 
   List<Map<String, dynamic>> _sortResultsByPremium(
-      List<Map<String, dynamic>> results) {
+    List<Map<String, dynamic>> results,
+  ) {
     results.sort((a, b) {
       final aPrem = _isUserPremium(a);
       final bPrem = _isUserPremium(b);
@@ -547,7 +860,8 @@ class _ExploreScreenState extends State<ExploreScreen>
         // Client-side class/preferred-class filter
         if (_selectedPreferredClasses.isNotEmpty) {
           filteredTutors = filteredTutors.where((t) {
-            final teacherClasses = (t['preferredClasses'] as List?)
+            final teacherClasses =
+                (t['preferredClasses'] as List?)
                     ?.map((e) => e.toString().toLowerCase())
                     .toList() ??
                 const [];
@@ -556,12 +870,14 @@ class _ExploreScreenState extends State<ExploreScreen>
             // e.g. '1st Grade' vs '1st', 'BA' vs 'Bachelor\'s'
             return _selectedPreferredClasses.any((selected) {
               final sel = selected.toLowerCase();
-              return teacherClasses.any((tc) =>
-                  tc == sel ||
-                  tc.contains(sel) ||
-                  sel.contains(tc) ||
-                  tc.startsWith(sel.replaceAll(' grade', '')) ||
-                  sel.startsWith(tc.replaceAll(' grade', '')));
+              return teacherClasses.any(
+                (tc) =>
+                    tc == sel ||
+                    tc.contains(sel) ||
+                    sel.contains(tc) ||
+                    tc.startsWith(sel.replaceAll(' grade', '')) ||
+                    sel.startsWith(tc.replaceAll(' grade', '')),
+              );
             });
           }).toList();
         }
@@ -583,10 +899,12 @@ class _ExploreScreenState extends State<ExploreScreen>
           filteredTutors = filteredTutors.where((t) {
             final tMinFees = (t['minFees'] ?? t['fees'] ?? 0) is int
                 ? (t['minFees'] ?? t['fees'] ?? 0)
-                : int.tryParse((t['minFees'] ?? t['fees'] ?? '0').toString()) ?? 0;
+                : int.tryParse((t['minFees'] ?? t['fees'] ?? '0').toString()) ??
+                      0;
             final tMaxFees = (t['maxFees'] ?? t['fees'] ?? 0) is int
                 ? (t['maxFees'] ?? t['fees'] ?? 0)
-                : int.tryParse((t['maxFees'] ?? t['fees'] ?? '0').toString()) ?? 0;
+                : int.tryParse((t['maxFees'] ?? t['fees'] ?? '0').toString()) ??
+                      0;
             if (minFeeFilter != null && tMaxFees < minFeeFilter) return false;
             if (maxFeeFilter != null && tMinFees > maxFeeFilter) return false;
             return true;
@@ -673,8 +991,7 @@ class _ExploreScreenState extends State<ExploreScreen>
       final token = prefs.getString('auth_token');
       print('Auth Token: ${token != null ? 'Token exists' : 'No token found'}');
 
-      if (token == null) { 
-        
+      if (token == null) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             const SnackBar(
@@ -819,7 +1136,11 @@ class _ExploreScreenState extends State<ExploreScreen>
     setState(() {
       _isSearching = true;
       // Switch to search tab and set the subject filter
-      _tabController.animateTo(1); // Switch to Search tab
+      _tabController.animateTo(
+        1,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
       _selectedSubjects = [subjectName]; // Set the selected subject
     });
 
@@ -1133,143 +1454,275 @@ class _ExploreScreenState extends State<ExploreScreen>
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: SafeArea(
-        child: NestedScrollView(
-          headerSliverBuilder: (context, innerBoxIsScrolled) {
-            return [
-              SliverToBoxAdapter(
-                child: Column(
-                  children: [
-                    _buildHeader(),
-                    // Location drift warning banner
-                    if (_storedProfileCoordinates != null && _userRole != null)
-                      LocationDriftBanner(
-                        role: _userRole!,
-                        storedCoordinates: _storedProfileCoordinates!,
-                      ),
-                    _buildPromoBanner(),
-                    const SizedBox(height: 16),
-                    _buildTabBar(),
-                    const SizedBox(height: 8),
-                  ],
-                ),
-              ),
-            ];
-          },
-          body: TabBarView(
-            controller: _tabController,
-            children: [_buildPopularTab(), _buildSearchTab()],
+    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.light,
+        statusBarBrightness: Brightness.dark,
+      ),
+      child: Scaffold(
+        backgroundColor: isDarkMode ? _royalNavy : _royalCanvas,
+        body: SafeArea(
+          top: false,
+          child: NestedScrollView(
+            floatHeaderSlivers: false,
+            physics: const ClampingScrollPhysics(),
+            headerSliverBuilder: (context, innerBoxIsScrolled) {
+              return [SliverToBoxAdapter(child: _buildHeader())];
+            },
+            body: TabBarView(
+              controller: _tabController,
+              children: [_buildPopularTab(), _buildSearchTab()],
+            ),
           ),
         ),
+        bottomNavigationBar: _buildTeacherVerificationBanner(),
       ),
     );
   }
 
   Widget _buildHeader() {
-    return Padding(
-      padding: const EdgeInsets.all(20.0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+    final statusBarInset = MediaQuery.paddingOf(context).top;
+    final firstName = _currentUserName?.trim().split(' ').first;
+    final isTeacher = _userRole == 'teacher';
+    final searchHints = isTeacher
+        ? const [
+            'Find students by class or subject',
+            'Discover learners near you',
+            'Search for your next student',
+          ]
+        : const [
+            'Find a maths tutor near you',
+            'Explore science mentors',
+            'Meet your next great tutor',
+          ];
+    return Container(
+      clipBehavior: Clip.hardEdge,
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [_royalNavy, _royalPlum],
+        ),
+        borderRadius: BorderRadius.vertical(bottom: Radius.circular(28)),
+      ),
+      child: Stack(
         children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Find My',
-                    style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                      fontWeight: FontWeight.w400,
-                      color: AppTheme.textSecondary,
-                    ),
-                  ),
-                  ShaderMask(
-                    shaderCallback: (bounds) =>
-                        AppTheme.primaryGradient.createShader(bounds),
-                    child: Text(
-                      ' Tutor',
-                      style: Theme.of(context)
-                          .textTheme
-                          .displayMedium
-                          ?.copyWith(color: Colors.white),
-                    ),
-                  ),
-                ],
-              ),
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _buildNotificationIcon(),
-                  const SizedBox(width: 8),
-                  Container(
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: AppTheme.primaryColor.withOpacity(0.2),
-                        width: 2,
+          Positioned.fill(
+            child: IgnorePointer(
+              child: RepaintBoundary(child: _buildSnowfall()),
+            ),
+          ),
+          Padding(
+            padding: EdgeInsets.fromLTRB(20, statusBarInset + 88, 20, 20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            firstName == null || firstName.isEmpty
+                                ? 'Welcome back'
+                                : 'Hi, $firstName',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: _royalGold.withOpacity(0.92),
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              letterSpacing: 0.4,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text.rich(
+                            const TextSpan(
+                              children: [
+                                TextSpan(text: 'Find My\n'),
+                                TextSpan(
+                                  text: 'Tutor',
+                                  style: TextStyle(
+                                    color: _royalGold,
+                                    fontStyle: FontStyle.italic,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontFamily: 'serif',
+                              color: Colors.white,
+                              fontSize: 34,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -1,
+                              height: 0.98,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                    child: IconButton(
-                      icon: _isLoadingLocation
-                          ? const SizedBox(
-                              width: 20,
-                              height: 20,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : Icon(
-                              _currentLocation != null
-                                  ? Icons.my_location
-                                  : Icons.location_disabled,
-                            ),
-                      onPressed: _getCurrentLocation,
-                      color: AppTheme.primaryColor,
-                      tooltip: _currentLocation != null
-                          ? 'Update Location'
-                          : 'Get Location',
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          // State Selection Dropdown
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-            decoration: BoxDecoration(
-              color: AppTheme.primaryColor.withOpacity(0.05),
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: AppTheme.primaryColor.withOpacity(0.1)),
-            ),
-            child: DropdownButtonHideUnderline(
-              child: DropdownButton<String>(
-                value: _indianStates.contains(_selectedStateForBanner) ? _selectedStateForBanner : null,
-                hint: Row(
-                  children: [
-                    Icon(Icons.location_city, color: AppTheme.primaryColor, size: 20),
-                    const SizedBox(width: 8),
-                    Text('Choose State for Banners', style: TextStyle(color: AppTheme.textSecondary)),
                   ],
                 ),
-                isExpanded: true,
-                icon: Icon(Icons.keyboard_arrow_down, color: AppTheme.primaryColor),
-                onChanged: (String? newValue) {
-                  if (newValue != null) {
+                const SizedBox(height: 16),
+                DropdownButtonFormField<String>(
+                  value: _indianStates.contains(_selectedStateForBanner)
+                      ? _selectedStateForBanner
+                      : null,
+                  isExpanded: true,
+                  dropdownColor: const Color(0xFF4A1219),
+                  style: const TextStyle(color: Colors.white, fontSize: 14),
+                  hint: Text(
+                    'Choose state for Banners',
+                    style: TextStyle(color: Colors.white.withOpacity(0.72)),
+                  ),
+                  icon: const Icon(
+                    Icons.keyboard_arrow_down_rounded,
+                    color: _royalGold,
+                  ),
+                  decoration: InputDecoration(
+                    prefixIcon: const Icon(
+                      Icons.campaign_outlined,
+                      color: _royalGold,
+                    ),
+                    filled: true,
+                    fillColor: Colors.white.withOpacity(0.07),
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 12,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide.none,
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: BorderSide(
+                        color: Colors.white.withOpacity(0.16),
+                      ),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      borderSide: const BorderSide(color: _royalGold),
+                    ),
+                  ),
+                  items: _indianStates
+                      .map(
+                        (state) => DropdownMenuItem<String>(
+                          value: state,
+                          child: Text(
+                            state,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(color: Colors.white),
+                          ),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (state) {
+                    if (state == null) return;
                     setState(() {
-                      _selectedStateForBanner = newValue;
+                      _selectedStateForBanner = state;
+                      _liveBanners = [];
                     });
-                    _fetchNearbyBanners(); // Fetch banners manually when changed
-                  }
-                },
-                items: _indianStates.map<DropdownMenuItem<String>>((String value) {
-                  return DropdownMenuItem<String>(
-                    value: value,
-                    child: Text(value, style: const TextStyle(fontWeight: FontWeight.w500)),
-                  );
-                }).toList(),
-              ),
+                    _fetchNearbyBanners();
+                  },
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _searchController,
+                  textInputAction: TextInputAction.search,
+                  onSubmitted: _submitExploreSearch,
+                  cursorColor: _royalPlum,
+                  decoration: InputDecoration(
+                    hint: _RotatingExploreHint(
+                      hints: searchHints,
+                      style: TextStyle(
+                        color: _royalNavy.withOpacity(0.54),
+                        fontSize: 13,
+                      ),
+                    ),
+                    prefixIcon: const Icon(
+                      Icons.search_rounded,
+                      color: _royalPlum,
+                      size: 23,
+                    ),
+                    suffixIcon: Container(
+                      margin: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        gradient: const LinearGradient(
+                          colors: [Color(0xFFF2D994), _royalGold],
+                        ),
+                        borderRadius: BorderRadius.circular(13),
+                      ),
+                      child: IconButton(
+                        tooltip: 'More filters',
+                        onPressed: _openSearchTab,
+                        icon: const Icon(
+                          Icons.tune_rounded,
+                          color: _royalNavy,
+                          size: 20,
+                        ),
+                      ),
+                    ),
+                    filled: true,
+                    fillColor: _royalCanvas,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 15),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(18),
+                      borderSide: BorderSide.none,
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(18),
+                      borderSide: BorderSide(
+                        color: _royalGold.withOpacity(0.35),
+                      ),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(18),
+                      borderSide: const BorderSide(
+                        color: _royalGold,
+                        width: 1.5,
+                      ),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                if (_storedProfileCoordinates != null && _userRole != null)
+                  LocationDriftBanner(
+                    role: _userRole!,
+                    storedCoordinates: _storedProfileCoordinates!,
+                  ),
+                const SizedBox(height: 14),
+                _buildPromoBanner(),
+                const SizedBox(height: 18),
+                _buildTabBar(),
+                const SizedBox(height: 14),
+              ],
+            ),
+          ),
+          Positioned(
+            top: -16,
+            left: 0,
+            right: 0,
+            child: AspectRatio(
+              aspectRatio: 1800 / 741,
+              child: _buildFestiveGarland(),
+            ),
+          ),
+          Positioned(
+            top: statusBarInset + 97,
+            right: 20,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                _buildLocationIcon(),
+                const SizedBox(width: 8),
+                _buildNotificationIcon(),
+              ],
             ),
           ),
         ],
@@ -1277,67 +1730,30 @@ class _ExploreScreenState extends State<ExploreScreen>
     );
   }
 
+  Widget _buildFestiveGarland() {
+    return Image.asset(
+      'assets/images/explore_garland_user.png',
+      width: double.infinity,
+      height: double.infinity,
+      fit: BoxFit.fitWidth,
+      alignment: Alignment.topCenter,
+    );
+  }
+
+  Widget _buildSnowfall() {
+    return AnimatedBuilder(
+      animation: _lightsController,
+      builder: (context, child) => CustomPaint(
+        painter: _SnowfallPainter(progress: _lightsController.value),
+      ),
+    );
+  }
+
   Widget _buildPromoBanner() {
-    // Only show location-based ads from backend
     if (_liveBanners.isEmpty) {
-      // Show a compact placeholder when no location-based ads are available
-      return Container(
-        height: 120,
-        margin: const EdgeInsets.symmetric(horizontal: 20),
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              AppTheme.primaryColor.withOpacity(0.08),
-              AppTheme.primaryColor.withOpacity(0.15),
-            ],
-          ),
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(
-            color: AppTheme.primaryColor.withOpacity(0.2),
-            width: 1,
-          ),
-        ),
-        child: InkWell(
-          onTap: _currentLocation == null ? _getCurrentLocation : null,
-          borderRadius: BorderRadius.circular(20),
-          child: Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Icon(
-                  _currentLocation == null
-                      ? Icons.location_off_rounded
-                      : Icons.campaign_rounded,
-                  color: AppTheme.primaryColor.withOpacity(0.5),
-                  size: 32,
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  _currentLocation == null
-                      ? 'Enable location to see nearby ads'
-                      : 'No ads available in your area',
-                  style: TextStyle(
-                    color: AppTheme.primaryColor.withOpacity(0.6),
-                    fontSize: 13,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                if (_currentLocation == null) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    'Tap to enable',
-                    style: TextStyle(
-                      color: AppTheme.primaryColor.withOpacity(0.4),
-                      fontSize: 11,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          ),
-        ),
+      if (_isLoadingBanners) return _buildBannerLoadingCard();
+      return _buildNoBannerAvailableCard(
+        _selectedStateForBanner ?? 'your area',
       );
     }
 
@@ -1374,9 +1790,10 @@ class _ExploreScreenState extends State<ExploreScreen>
                     ? Colors.grey[900]
                     : Colors.grey[100],
                 borderRadius: BorderRadius.circular(20),
+                border: Border.all(color: _royalGold, width: 1.3),
                 boxShadow: [
                   BoxShadow(
-                    color: AppTheme.primaryColor.withOpacity(0.2),
+                    color: _royalGold.withOpacity(0.18),
                     blurRadius: 15,
                     offset: const Offset(0, 8),
                   ),
@@ -1394,9 +1811,9 @@ class _ExploreScreenState extends State<ExploreScreen>
                       child: CircularProgressIndicator(
                         value: loadingProgress.expectedTotalBytes != null
                             ? loadingProgress.cumulativeBytesLoaded /
-                                loadingProgress.expectedTotalBytes!
+                                  loadingProgress.expectedTotalBytes!
                             : null,
-                        color: AppTheme.primaryColor,
+                        color: _royalGold,
                         strokeWidth: 2,
                       ),
                     );
@@ -1415,6 +1832,198 @@ class _ExploreScreenState extends State<ExploreScreen>
     // Page indicator shown below the banner
   }
 
+  Widget _buildBannerLoadingCard() {
+    return AspectRatio(
+      aspectRatio: 16 / 6,
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 20),
+        decoration: BoxDecoration(
+          color: _royalGold.withOpacity(0.08),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: _royalGold.withOpacity(0.6)),
+        ),
+        child: const Center(
+          child: SizedBox(
+            width: 24,
+            height: 24,
+            child: CircularProgressIndicator(
+              strokeWidth: 2.5,
+              valueColor: AlwaysStoppedAnimation<Color>(_royalGold),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNoBannerAvailableCard(String state) {
+    return AspectRatio(
+      aspectRatio: 16 / 6,
+      child: Container(
+        margin: const EdgeInsets.symmetric(horizontal: 20),
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [_royalPlum, _royalNavy],
+          ),
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: _royalGold, width: 1.5),
+          boxShadow: [
+            BoxShadow(
+              color: _royalGold.withOpacity(0.2),
+              blurRadius: 16,
+              offset: const Offset(0, 7),
+            ),
+          ],
+        ),
+        child: Stack(
+          children: [
+            Positioned(
+              top: 7,
+              left: 18,
+              right: 18,
+              child: _buildBannerLightString(),
+            ),
+            Positioned(
+              right: -10,
+              bottom: -28,
+              child: Icon(
+                Icons.campaign_rounded,
+                size: 150,
+                color: Colors.white.withOpacity(0.08),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 14, 14, 14),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Text(
+                          'NO BANNER IN $state YET',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: Colors.white.withOpacity(0.78),
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.7,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          'Put your brand in the spotlight',
+                          maxLines: 2,
+                          style: TextStyle(
+                            color: Colors.white,
+                            fontSize: 17,
+                            height: 1.1,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        const SizedBox(height: 6),
+                        const Text(
+                          'Reach students and families nearby',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: Colors.white70, fontSize: 11),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const Text(
+                        '₹499',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 21,
+                          fontWeight: FontWeight.w900,
+                        ),
+                      ),
+                      Text(
+                        '/ month',
+                        style: TextStyle(
+                          color: Colors.white.withOpacity(0.78),
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      SizedBox(
+                        height: 32,
+                        child: FilledButton(
+                          onPressed: () => _contactToAdvertise(state),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: _royalGold,
+                            foregroundColor: _royalNavy,
+                            padding: const EdgeInsets.symmetric(horizontal: 12),
+                            textStyle: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          child: const Text('Advertise'),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBannerLightString() {
+    return AnimatedBuilder(
+      animation: _lightsController,
+      builder: (context, child) => Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: List.generate(9, (index) {
+          final pulse =
+              (math.sin(_lightsController.value * math.pi * 2 + index) + 1) / 2;
+          return Container(
+            width: 5,
+            height: 5,
+            decoration: BoxDecoration(
+              color: Color.lerp(
+                _royalGold.withOpacity(0.4),
+                const Color(0xFFFFF1BD),
+                pulse,
+              ),
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: _royalGold.withOpacity(pulse * 0.55),
+                  blurRadius: 5 + pulse * 4,
+                ),
+              ],
+            ),
+          );
+        }),
+      ),
+    );
+  }
+
+  Future<void> _contactToAdvertise(String state) async {
+    final uri = Uri.https('wa.me', '/918798053612', {
+      'text':
+          'Hi, I want to advertise in $state on FindMyTutor. I saw the ₹499/month banner offer.',
+    });
+    if (await canLaunchUrl(uri)) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
+  }
+
   Widget _buildBannerIndicator(int bannerCount) {
     if (bannerCount <= 1) return const SizedBox.shrink();
     return Padding(
@@ -1429,8 +2038,8 @@ class _ExploreScreenState extends State<ExploreScreen>
             height: 8,
             decoration: BoxDecoration(
               color: _currentBannerPage == dotIndex
-                  ? AppTheme.primaryColor
-                  : AppTheme.primaryColor.withOpacity(0.3),
+                  ? _royalGold
+                  : _royalGold.withOpacity(0.3),
               borderRadius: BorderRadius.circular(4),
             ),
           ),
@@ -1445,10 +2054,7 @@ class _ExploreScreenState extends State<ExploreScreen>
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [
-            AppTheme.primaryColor,
-            AppTheme.primaryColor.withOpacity(0.7),
-          ],
+          colors: [_royalPlum, _royalNavy],
         ),
       ),
       child: Center(
@@ -1488,18 +2094,21 @@ class _ExploreScreenState extends State<ExploreScreen>
 
   Widget _buildTabBar() {
     return Container(
-      margin: const EdgeInsets.symmetric(horizontal: 20),
+      margin: EdgeInsets.zero,
       padding: const EdgeInsets.all(4),
       decoration: BoxDecoration(
-        color: Theme.of(context).brightness == Brightness.dark
-            ? Colors.grey[850]
-            : Colors.grey[100],
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [_royalPlum, _royalNavy],
+        ),
         borderRadius: BorderRadius.circular(25),
+        border: Border.all(color: _royalGold.withOpacity(0.38)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withOpacity(0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
+            color: _royalPlum.withOpacity(0.2),
+            blurRadius: 14,
+            offset: const Offset(0, 6),
           ),
         ],
       ),
@@ -1507,19 +2116,21 @@ class _ExploreScreenState extends State<ExploreScreen>
         controller: _tabController,
         dividerColor: Colors.transparent,
         indicator: BoxDecoration(
-          gradient: AppTheme.primaryGradient,
+          gradient: const LinearGradient(
+            colors: [Color(0xFFF4DFA8), _royalGold],
+          ),
           borderRadius: BorderRadius.circular(20),
           boxShadow: [
             BoxShadow(
-              color: AppTheme.primaryColor.withOpacity(0.4),
-              blurRadius: 12,
-              offset: const Offset(0, 4),
+              color: _royalGold.withOpacity(0.28),
+              blurRadius: 9,
+              offset: const Offset(0, 3),
             ),
           ],
         ),
         indicatorSize: TabBarIndicatorSize.tab,
-        labelColor: Colors.white,
-        unselectedLabelColor: AppTheme.textSecondary,
+        labelColor: _royalNavy,
+        unselectedLabelColor: Colors.white.withOpacity(0.78),
         labelStyle: const TextStyle(
           fontSize: 16,
           fontWeight: FontWeight.bold,
@@ -1559,107 +2170,659 @@ class _ExploreScreenState extends State<ExploreScreen>
 
   Widget _buildPopularTab() {
     return CustomScrollView(
+      physics: const ClampingScrollPhysics(),
       slivers: [
-        SliverPadding(
-          padding: const EdgeInsets.all(20),
-          sliver: SliverGrid(
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              crossAxisSpacing: 16,
-              mainAxisSpacing: 16,
-              childAspectRatio: 0.85,
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+            child: _buildExploreSectionTitle(
+              'What do you want to learn?',
+              'Pick a subject to find the right match',
             ),
-            delegate: SliverChildBuilderDelegate((context, index) {
-              return _AnimatedSubjectCard(
-                subject: _subjects[index],
-                index: index,
-                onTap: () => _searchBySubject(_subjects[index].name),
-              );
-            }, childCount: _subjects.length),
           ),
         ),
-        const SliverToBoxAdapter(child: SizedBox(height: 20)),
+        SliverToBoxAdapter(
+          child: SizedBox(
+            height: 218,
+            child: ListView.separated(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
+              scrollDirection: Axis.horizontal,
+              physics: const BouncingScrollPhysics(),
+              itemCount: _subjects.length,
+              separatorBuilder: (_, _) => const SizedBox(width: 12),
+              itemBuilder: (context, index) => SizedBox(
+                width: 154,
+                child: _AnimatedSubjectCard(
+                  subject: _subjects[index],
+                  index: index,
+                  onTap: () => _searchBySubject(_subjects[index].name),
+                ),
+              ),
+            ),
+          ),
+        ),
+        SliverToBoxAdapter(child: _buildBestFindsSection()),
+        SliverToBoxAdapter(child: _buildStudyShelf()),
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+            child: StudyNewspaperCard(
+              onTap: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const StudyBookReaderScreen(
+                    book: StudyShelfBookData(
+                      id: 'free-press-journal-1950-01-26',
+                      title: 'The Free Press Journal',
+                      detail: 'Republic Day Edition · 26 Jan 1950',
+                      pdfUrl:
+                          'https://images.assettype.com/freepressjournal/2021-01/9cd28887-359a-41ee-8b22-d8ff2f774de9/Free_Press_Journal___January_26__1950.pdf',
+                      color: Color(0xFF3B1017),
+                      accent: Color(0xFFE8C66E),
+                      icon: Icons.newspaper_rounded,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (!_hasPremiumAccess)
+          SliverToBoxAdapter(child: _buildExplorePremiumCard()),
+        const SliverToBoxAdapter(child: StudyPlaylistCarousel()),
       ],
+    );
+  }
+
+  Widget _buildExploreSectionTitle(String title, String subtitle) {
+    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          title,
+          style: Theme.of(context).textTheme.titleLarge?.copyWith(
+            color: isDarkMode ? Colors.white : _royalNavy,
+            fontWeight: FontWeight.w800,
+            letterSpacing: -0.4,
+          ),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          subtitle,
+          style: TextStyle(
+            color: isDarkMode ? Colors.white70 : _royalPlum.withOpacity(0.68),
+            fontSize: 13,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBestFindsSection() {
+    final isTeacher = _userRole == 'teacher';
+    final profileType = isTeacher ? 'students' : 'tutors';
+
+    if (_currentLocation == null) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+        child: _buildExploreSectionCard(
+          icon: Icons.workspace_premium_rounded,
+          title: 'Best finds for you',
+          subtitle: 'Add your location to discover premium $profileType nearby',
+          actionLabel: 'Add location',
+          onTap: _getCurrentLocation,
+        ),
+      );
+    }
+
+    if (_loadingFeaturedProfiles) {
+      return const Padding(
+        padding: EdgeInsets.fromLTRB(20, 0, 20, 28),
+        child: SizedBox(
+          height: 160,
+          child: Center(child: CircularProgressIndicator()),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildExploreSectionTitle(
+            'Best finds for you',
+            isTeacher
+                ? 'Premium students looking for the right teacher'
+                : 'Premium teachers picked for your area',
+          ),
+          const SizedBox(height: 14),
+          if (_featuredProfiles.isEmpty)
+            _buildExploreSectionCard(
+              icon: Icons.auto_awesome_rounded,
+              title: 'No premium $profileType nearby yet',
+              subtitle: 'Try the full search to see more profiles',
+              actionLabel: 'Search',
+              onTap: _openSearchTab,
+            )
+          else
+            SizedBox(
+              height: 190,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                physics: const BouncingScrollPhysics(),
+                padding: const EdgeInsets.only(right: 4),
+                itemCount: _featuredProfiles.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 12),
+                itemBuilder: (context, index) => SizedBox(
+                  width: 154,
+                  height: 178,
+                  child: _buildBestFindProfileCard(
+                    _featuredProfiles[index],
+                    isTeacher: isTeacher,
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBestFindProfileCard(
+    Map<String, dynamic> profile, {
+    required bool isTeacher,
+  }) {
+    final user = profile['userId'] is Map
+        ? Map<String, dynamic>.from(profile['userId'] as Map)
+        : <String, dynamic>{};
+    final name = (user['name'] ?? profile['name'] ?? 'Premium profile')
+        .toString();
+    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
+    final detail = isTeacher
+        ? (profile['classGrade'] ?? profile['class'] ?? 'Student nearby')
+              .toString()
+        : _premiumTeacherCardDetail(profile);
+
+    return Container(
+      height: 178,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: isDarkMode
+              ? const [Color(0xFF3C3216), Color(0xFF211B0D)]
+              : const [Color(0xFFFFF6D6), Color(0xFFFFE28A)],
+        ),
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: const Color(0xFFE8B83F), width: 1.4),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFFD8A521).withOpacity(0.18),
+            blurRadius: 12,
+            offset: const Offset(0, 5),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              CircleAvatar(
+                radius: 22,
+                backgroundColor: const Color(0xFFFFD766),
+                child: Text(
+                  name.isEmpty ? '?' : name[0].toUpperCase(),
+                  style: const TextStyle(
+                    color: Color(0xFF624A0B),
+                    fontWeight: FontWeight.w800,
+                    fontSize: 18,
+                  ),
+                ),
+              ),
+              const Spacer(),
+              const Icon(
+                Icons.workspace_premium_rounded,
+                color: Color(0xFFB78100),
+                size: 20,
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: isDarkMode ? Colors.white : const Color(0xFF30250A),
+              fontWeight: FontWeight.w800,
+              fontSize: 14,
+            ),
+          ),
+          const SizedBox(height: 3),
+          Text(
+            isTeacher ? 'PREMIUM STUDENT' : 'PREMIUM TEACHER',
+            maxLines: 1,
+            style: const TextStyle(
+              color: Color(0xFF8A6200),
+              fontWeight: FontWeight.w800,
+              fontSize: 8,
+              letterSpacing: 0.55,
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            detail,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: isDarkMode ? Colors.white70 : const Color(0xFF6F5A25),
+              fontSize: 10,
+            ),
+          ),
+          const Spacer(),
+          SizedBox(
+            width: double.infinity,
+            height: 32,
+            child: ElevatedButton.icon(
+              onPressed: () => isTeacher
+                  ? _handleMessageStudent(profile)
+                  : _handleMessageTeacher(profile),
+              icon: const Icon(Icons.chat_bubble_rounded, size: 13),
+              label: const Text('Message'),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF9A6A00),
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                visualDensity: VisualDensity.compact,
+                textStyle: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w700,
+                ),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(11),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _premiumTeacherCardDetail(Map<String, dynamic> profile) {
+    final rawSubjects = profile['subjects'] ?? profile['subject'];
+    final subjects = rawSubjects is List
+        ? rawSubjects.map((subject) => subject.toString()).take(2).join(', ')
+        : rawSubjects?.toString();
+    if (subjects != null && subjects.trim().isNotEmpty) return subjects;
+    final classes = profile['classes'] ?? profile['preferredClasses'];
+    if (classes is List && classes.isNotEmpty) {
+      return classes.take(2).map((grade) => grade.toString()).join(', ');
+    }
+    return profile['qualifications']?.toString() ?? 'Teacher nearby';
+  }
+
+  Widget _buildStudyShelf() {
+    const books = <StudyShelfBookData>[
+      StudyShelfBookData(
+        id: 'pre-algebra-algebra-i',
+        title: 'Pre-Algebra & Algebra I',
+        detail: 'Big Fat Notebook · Math',
+        coverAssetPath: 'assets/images/study_math_algebra_cover.jpg',
+        color: Color(0xFF264C53),
+        accent: Color(0xFFE5C776),
+        icon: Icons.functions_rounded,
+      ),
+      StudyShelfBookData(
+        id: 'science-x',
+        title: 'Science',
+        detail: 'Class X · NCERT',
+        pdfUrl: 'https://www.ncert.nic.in/textbook/pdf/jesc1ps.pdf',
+        color: Color(0xFF6C352D),
+        accent: Color(0xFFE9C986),
+        icon: Icons.science_rounded,
+      ),
+      StudyShelfBookData(
+        id: 'first-flight-x',
+        title: 'First Flight',
+        detail: 'English · Class X',
+        pdfUrl: 'https://www.ncert.nic.in/textbook/pdf/jewe2ps.pdf',
+        color: Color(0xFF343A62),
+        accent: Color(0xFFE7D39D),
+        icon: Icons.auto_stories_rounded,
+      ),
+      StudyShelfBookData(
+        id: 'economics-x',
+        title: 'Understanding Economic Development',
+        detail: 'Economics · Class X',
+        pdfUrl: 'https://www.ncert.nic.in/textbook/pdf/jess2ps.pdf',
+        color: Color(0xFF3E5745),
+        accent: Color(0xFFE5C776),
+        icon: Icons.account_balance_rounded,
+      ),
+    ];
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _buildExploreSectionTitle(
+            'The study shelf',
+            'Tap a book to bring it forward, then open it',
+          ),
+          const SizedBox(height: 14),
+          StudyShelfBooks(
+            books: books,
+            onOpenBook: (book) => Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => StudyBookReaderScreen(book: book),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildExploreSectionCard({
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required String actionLabel,
+    required VoidCallback onTap,
+  }) {
+    final isDarkMode = Theme.of(context).brightness == Brightness.dark;
+    return Material(
+      color: isDarkMode ? const Color(0xFF302C4C) : const Color(0xFFFFF5DA),
+      borderRadius: BorderRadius.circular(20),
+      shadowColor: _royalGold.withOpacity(0.22),
+      elevation: 1,
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(
+            children: [
+              Icon(icon, color: _royalGold, size: 28),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        color: isDarkMode ? Colors.white : _royalNavy,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        color: isDarkMode
+                            ? Colors.white70
+                            : _royalPlum.withOpacity(0.68),
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Text(
+                actionLabel,
+                style: const TextStyle(
+                  color: _royalGold,
+                  fontWeight: FontWeight.w700,
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildExplorePremiumCard() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
+      child: Container(
+        decoration: BoxDecoration(
+          gradient: const LinearGradient(colors: [_royalPlum, _royalNavy]),
+          borderRadius: BorderRadius.circular(22),
+        ),
+        child: Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(22),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(22),
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const SubscriptionScreen()),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(18),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.auto_awesome_rounded,
+                    color: _royalGold,
+                    size: 28,
+                  ),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Make learning your superpower',
+                          style: TextStyle(
+                            color: _royalGold,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        SizedBox(height: 4),
+                        Text(
+                          'Explore premium tools for your journey',
+                          style: TextStyle(color: Colors.white70, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Icon(Icons.arrow_forward_rounded, color: _royalGold),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
     );
   }
 
   Widget _buildSearchTab() {
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
+    final baseTheme = Theme.of(context);
 
-    return CustomScrollView(
-      slivers: [
-        SliverPadding(
-          padding: const EdgeInsets.all(20),
-          sliver: SliverList(
-            delegate: SliverChildListDelegate([
-              const SizedBox(height: 20),
+    return Theme(
+      data: baseTheme.copyWith(
+        colorScheme: baseTheme.colorScheme.copyWith(
+          primary: _royalGold,
+          onPrimary: _royalNavy,
+          secondary: _royalPlum,
+          onSecondary: Colors.white,
+        ),
+        sliderTheme: baseTheme.sliderTheme.copyWith(
+          activeTrackColor: _royalGold,
+          inactiveTrackColor: _royalGold.withOpacity(0.24),
+          thumbColor: _royalPlum,
+          overlayColor: _royalGold.withOpacity(0.14),
+          valueIndicatorColor: _royalPlum,
+        ),
+      ),
+      child: CustomScrollView(
+        physics: const ClampingScrollPhysics(),
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.all(20),
+            sliver: SliverList(
+              delegate: SliverChildListDelegate([
+                const SizedBox(height: 20),
 
-              // Location Status
-              if (_currentLocation != null)
-                Container(
-                  padding: const EdgeInsets.all(12),
-                  decoration: BoxDecoration(
-                    color: isDarkMode
-                        ? AppTheme.successColor.withOpacity(0.15)
-                        : AppTheme.successColor.withOpacity(0.1),
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                      color: AppTheme.successColor.withOpacity(0.3),
-                    ),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(
-                        Icons.location_on,
-                        color: AppTheme.successColor,
-                        size: 20,
+                // Location Status
+                if (_currentLocation != null)
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: isDarkMode
+                          ? AppTheme.successColor.withOpacity(0.15)
+                          : AppTheme.successColor.withOpacity(0.1),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(
+                        color: AppTheme.successColor.withOpacity(0.3),
                       ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'Searching near: ${_currentLocation!.latitude.toStringAsFixed(4)}, ${_currentLocation!.longitude.toStringAsFixed(4)}',
-                          style: const TextStyle(
-                            fontSize: 12,
-                            color: AppTheme.successColor,
-                            fontWeight: FontWeight.w500,
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(
+                          Icons.location_on,
+                          color: AppTheme.successColor,
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Searching near: ${_currentLocation!.latitude.toStringAsFixed(4)}, ${_currentLocation!.longitude.toStringAsFixed(4)}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              color: AppTheme.successColor,
+                              fontWeight: FontWeight.w500,
+                            ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
+                  ),
+                const SizedBox(height: 16),
+
+                // Search Radius Slider
+                Text(
+                  'Search Radius: ${_searchRadius.toStringAsFixed(1)} km',
+                  style: TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                    color: isDarkMode ? Colors.white : AppTheme.textPrimary,
                   ),
                 ),
-              const SizedBox(height: 16),
-
-              // Search Radius Slider
-              Text(
-                'Search Radius: ${_searchRadius.toStringAsFixed(1)} km',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: isDarkMode ? Colors.white : AppTheme.textPrimary,
+                Slider(
+                  value: _searchRadius,
+                  min: 1,
+                  max: 100,
+                  divisions: 99,
+                  label: '${_searchRadius.toStringAsFixed(1)} km',
+                  activeColor: _royalGold,
+                  inactiveColor: _royalGold.withOpacity(0.24),
+                  onChanged: (value) {
+                    setState(() {
+                      _searchRadius = value;
+                    });
+                  },
                 ),
-              ),
-              Slider(
-                value: _searchRadius,
-                min: 1,
-                max: 100,
-                divisions: 99,
-                label: '${_searchRadius.toStringAsFixed(1)} km',
-                activeColor: AppTheme.primaryColor,
-                inactiveColor: isDarkMode ? Colors.grey[600] : Colors.grey[300],
-                onChanged: (value) {
-                  setState(() {
-                    _searchRadius = value;
-                  });
-                },
-              ),
-              const SizedBox(height: 16),
+                const SizedBox(height: 16),
 
-              // Filter Section - Show subjects for students, class grades for teachers
-              if (_userRole != 'teacher') ...[
-                // Subject Filter (for students)
+                // Filter Section - Show subjects for students, class grades for teachers
+                if (_userRole != 'teacher') ...[
+                  // Subject Filter (for students)
+                  Text(
+                    'Filter by Subject',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: isDarkMode ? Colors.white : AppTheme.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: _subjects.map((subject) {
+                          final isSelected = _selectedSubjects.contains(
+                            subject.name,
+                          );
+                          return FilterChip(
+                            label: Text(subject.name),
+                            selected: isSelected,
+                            onSelected: (selected) {
+                              setState(() {
+                                if (selected) {
+                                  _selectedSubjects.add(subject.name);
+                                } else {
+                                  _selectedSubjects.remove(subject.name);
+                                }
+                              });
+                            },
+                            backgroundColor: isDarkMode
+                                ? Colors.grey[800]
+                                : Colors.grey[200],
+                            selectedColor: _royalGold.withOpacity(0.38),
+                            checkmarkColor: _royalPlum,
+                            labelStyle: TextStyle(
+                              color: isSelected
+                                  ? _royalPlum
+                                  : (isDarkMode
+                                        ? Colors.white70
+                                        : Colors.black87),
+                              fontWeight: isSelected
+                                  ? FontWeight.w600
+                                  : FontWeight.normal,
+                            ),
+                            side: BorderSide(
+                              color: isSelected
+                                  ? _royalGold
+                                  : (isDarkMode
+                                        ? Colors.grey[700]!
+                                        : _royalGold.withOpacity(0.35)),
+                              width: isSelected ? 2 : 1,
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                      if (_selectedSubjects.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 8),
+                          child: TextButton.icon(
+                            onPressed: () {
+                              setState(() {
+                                _selectedSubjects.clear();
+                              });
+                            },
+                            icon: const Icon(Icons.clear_all, size: 16),
+                            label: const Text('Clear All'),
+                            style: TextButton.styleFrom(
+                              foregroundColor: isDarkMode
+                                  ? Colors.white70
+                                  : Colors.black87,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ],
+
+                // Class/Grade Filter (for both students and teachers)
+                const SizedBox(height: 16),
                 Text(
-                  'Filter by Subject',
+                  _userRole == 'teacher'
+                      ? 'Filter by Class/Grade'
+                      : 'Filter by Preferred Classes',
                   style: TextStyle(
                     fontSize: 14,
                     fontWeight: FontWeight.w600,
@@ -1670,62 +2833,161 @@ class _ExploreScreenState extends State<ExploreScreen>
                 Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: _subjects.map((subject) {
-                        final isSelected = _selectedSubjects.contains(
-                          subject.name,
-                        );
-                        return FilterChip(
-                          label: Text(subject.name),
-                          selected: isSelected,
-                          onSelected: (selected) {
-                            setState(() {
-                              if (selected) {
-                                _selectedSubjects.add(subject.name);
-                              } else {
-                                _selectedSubjects.remove(subject.name);
-                              }
-                            });
+                    Builder(
+                      builder: (context) {
+                        final grades = [
+                          'Pre-School',
+                          '1st Grade',
+                          '2nd Grade',
+                          '3rd Grade',
+                          '4th Grade',
+                          '5th Grade',
+                          '6th Grade',
+                          '7th Grade',
+                          '8th Grade',
+                          '9th Grade',
+                          '10th Grade',
+                          '11th Grade',
+                          '12th Grade',
+                          'BA',
+                          'B.COM',
+                          'B.Sc',
+                          'Baking Lessons',
+                          'Music Lessons',
+                        ];
+
+                        return InkWell(
+                          onTap: () async {
+                            // Make a working copy
+                            final selected = Set<String>.from(
+                              _selectedPreferredClasses,
+                            );
+
+                            await showDialog(
+                              context: context,
+                              builder: (context) {
+                                return StatefulBuilder(
+                                  builder: (context, setLocalState) {
+                                    return AlertDialog(
+                                      title: const Text(
+                                        'Select Classes/Grades',
+                                      ),
+                                      content: SizedBox(
+                                        width: double.maxFinite,
+                                        child: SingleChildScrollView(
+                                          child: Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: grades.map((g) {
+                                              final isChecked = selected
+                                                  .contains(g);
+                                              return CheckboxListTile(
+                                                value: isChecked,
+                                                onChanged: (val) {
+                                                  setLocalState(() {
+                                                    if (val == true) {
+                                                      selected.add(g);
+                                                    } else {
+                                                      selected.remove(g);
+                                                    }
+                                                  });
+                                                },
+                                                title: Text(g),
+                                                dense: true,
+                                                controlAffinity:
+                                                    ListTileControlAffinity
+                                                        .leading,
+                                              );
+                                            }).toList(),
+                                          ),
+                                        ),
+                                      ),
+                                      actions: [
+                                        TextButton(
+                                          onPressed: () {
+                                            selected.clear();
+                                            Navigator.of(context).pop();
+                                            setState(() {
+                                              _selectedPreferredClasses.clear();
+                                            });
+                                          },
+                                          child: const Text('Clear'),
+                                        ),
+                                        ElevatedButton(
+                                          onPressed: () {
+                                            Navigator.of(context).pop();
+                                            setState(() {
+                                              _selectedPreferredClasses =
+                                                  selected.toList();
+                                            });
+                                          },
+                                          child: const Text('Apply'),
+                                        ),
+                                      ],
+                                    );
+                                  },
+                                );
+                              },
+                            );
                           },
-                          backgroundColor: isDarkMode
-                              ? Colors.grey[800]
-                              : Colors.grey[200],
-                          selectedColor: subject.color.withOpacity(0.3),
-                          checkmarkColor: subject.color,
-                          labelStyle: TextStyle(
-                            color: isSelected
-                                ? subject.color
-                                : (isDarkMode
-                                      ? Colors.white70
-                                      : Colors.black87),
-                            fontWeight: isSelected
-                                ? FontWeight.w600
-                                : FontWeight.normal,
-                          ),
-                          side: BorderSide(
-                            color: isSelected
-                                ? subject.color
-                                : (isDarkMode
+                          child: InputDecorator(
+                            decoration: InputDecoration(
+                              filled: true,
+                              fillColor: isDarkMode
+                                  ? Colors.grey[800]
+                                  : Colors.grey[200],
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(8),
+                                borderSide: BorderSide(
+                                  color: isDarkMode
                                       ? Colors.grey[700]!
-                                      : Colors.grey[400]!),
-                            width: isSelected ? 2 : 1,
+                                      : Colors.grey[400]!,
+                                ),
+                              ),
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 12,
+                              ),
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    _selectedPreferredClasses.isEmpty
+                                        ? 'Select classes/grades'
+                                        : _selectedPreferredClasses.join(', '),
+                                    style: TextStyle(
+                                      color: isDarkMode
+                                          ? Colors.white70
+                                          : Colors.black87,
+                                    ),
+                                    overflow: TextOverflow.ellipsis,
+                                    maxLines: 2,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Icon(
+                                  Icons.arrow_drop_down,
+                                  color: isDarkMode
+                                      ? Colors.white70
+                                      : Colors.black54,
+                                ),
+                              ],
+                            ),
                           ),
                         );
-                      }).toList(),
+                      },
                     ),
-                    if (_selectedSubjects.isNotEmpty)
+                    if (_selectedPreferredClasses.isNotEmpty)
                       Padding(
                         padding: const EdgeInsets.only(top: 8),
                         child: TextButton.icon(
                           onPressed: () {
                             setState(() {
-                              _selectedSubjects.clear();
+                              _selectedPreferredClasses.clear();
                             });
                           },
                           icon: const Icon(Icons.clear_all, size: 16),
-                          label: const Text('Clear All'),
+                          label: const Text('Clear'),
                           style: TextButton.styleFrom(
                             foregroundColor: isDarkMode
                                 ? Colors.white70
@@ -1735,174 +2997,143 @@ class _ExploreScreenState extends State<ExploreScreen>
                       ),
                   ],
                 ),
-              ],
 
-              // Class/Grade Filter (for both students and teachers)
-              const SizedBox(height: 16),
-              Text(
-                _userRole == 'teacher'
-                    ? 'Filter by Class/Grade'
-                    : 'Filter by Preferred Classes',
-                style: TextStyle(
-                  fontSize: 14,
-                  fontWeight: FontWeight.w600,
-                  color: isDarkMode ? Colors.white : AppTheme.textPrimary,
-                ),
-              ),
-              const SizedBox(height: 8),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Builder(
-                    builder: (context) {
-                      final grades = [
-                        'Pre-School',
-                        '1st Grade',
-                        '2nd Grade',
-                        '3rd Grade',
-                        '4th Grade',
-                        '5th Grade',
-                        '6th Grade',
-                        '7th Grade',
-                        '8th Grade',
-                        '9th Grade',
-                        '10th Grade',
-                        '11th Grade',
-                        '12th Grade',
-                        'BA',
-                        'B.COM',
-                        'B.Sc',
-                        'Baking Lessons',
-                        'Music Lessons',
-                      ];
-
-                      return InkWell(
-                        onTap: () async {
-                          // Make a working copy
-                          final selected = Set<String>.from(
-                            _selectedPreferredClasses,
-                          );
-
-                          await showDialog(
-                            context: context,
-                            builder: (context) {
-                              return StatefulBuilder(
-                                builder: (context, setLocalState) {
-                                  return AlertDialog(
-                                    title: const Text('Select Classes/Grades'),
-                                    content: SizedBox(
-                                      width: double.maxFinite,
-                                      child: SingleChildScrollView(
-                                        child: Column(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: grades.map((g) {
-                                            final isChecked = selected.contains(
-                                              g,
-                                            );
-                                            return CheckboxListTile(
-                                              value: isChecked,
-                                              onChanged: (val) {
-                                                setLocalState(() {
-                                                  if (val == true) {
-                                                    selected.add(g);
-                                                  } else {
-                                                    selected.remove(g);
-                                                  }
-                                                });
-                                              },
-                                              title: Text(g),
-                                              dense: true,
-                                              controlAffinity:
-                                                  ListTileControlAffinity
-                                                      .leading,
-                                            );
-                                          }).toList(),
-                                        ),
-                                      ),
-                                    ),
-                                    actions: [
-                                      TextButton(
-                                        onPressed: () {
-                                          selected.clear();
-                                          Navigator.of(context).pop();
-                                          setState(() {
-                                            _selectedPreferredClasses.clear();
-                                          });
-                                        },
-                                        child: const Text('Clear'),
-                                      ),
-                                      ElevatedButton(
-                                        onPressed: () {
-                                          Navigator.of(context).pop();
-                                          setState(() {
-                                            _selectedPreferredClasses = selected
-                                                .toList();
-                                          });
-                                        },
-                                        child: const Text('Apply'),
-                                      ),
-                                    ],
-                                  );
-                                },
-                              );
-                            },
-                          );
-                        },
-                        child: InputDecorator(
-                          decoration: InputDecoration(
-                            filled: true,
-                            fillColor: isDarkMode
-                                ? Colors.grey[800]
-                                : Colors.grey[200],
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(8),
-                              borderSide: BorderSide(
+                // Fee Range Filter (only for students)
+                if (_userRole != 'teacher') ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    'Filter by Fee Range (₹/month)',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: isDarkMode ? Colors.white : AppTheme.textPrimary,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'lower range',
+                              style: TextStyle(
+                                fontSize: 11,
                                 color: isDarkMode
-                                    ? Colors.grey[700]!
-                                    : Colors.grey[400]!,
+                                    ? Colors.white38
+                                    : Colors.grey.shade500,
                               ),
                             ),
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 12,
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  _selectedPreferredClasses.isEmpty
-                                      ? 'Select classes/grades'
-                                      : _selectedPreferredClasses.join(', '),
-                                  style: TextStyle(
-                                    color: isDarkMode
-                                        ? Colors.white70
-                                        : Colors.black87,
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
-                                  maxLines: 2,
+                            const SizedBox(height: 6),
+                            TextField(
+                              controller: _minFeeFilterController,
+                              keyboardType: TextInputType.number,
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w500,
+                                color: isDarkMode
+                                    ? Colors.white
+                                    : AppTheme.textPrimary,
+                              ),
+                              decoration: InputDecoration(
+                                hintText: 'Min',
+                                hintStyle: TextStyle(
+                                  color: isDarkMode
+                                      ? Colors.white30
+                                      : Colors.grey.shade400,
+                                ),
+                                filled: true,
+                                fillColor: isDarkMode
+                                    ? Colors.white.withOpacity(0.05)
+                                    : Colors.grey.shade100,
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide.none,
+                                ),
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 12,
+                                ),
+                                prefixText: '₹ ',
+                                prefixStyle: TextStyle(
+                                  color: isDarkMode
+                                      ? Colors.white54
+                                      : _royalPlum,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
-                              const SizedBox(width: 8),
-                              Icon(
-                                Icons.arrow_drop_down,
-                                color: isDarkMode
-                                    ? Colors.white70
-                                    : Colors.black54,
-                              ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
-                      );
-                    },
+                      ),
+                      const SizedBox(width: 16),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'higher range',
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: isDarkMode
+                                    ? Colors.white38
+                                    : Colors.grey.shade500,
+                              ),
+                            ),
+                            const SizedBox(height: 6),
+                            TextField(
+                              controller: _maxFeeFilterController,
+                              keyboardType: TextInputType.number,
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w500,
+                                color: isDarkMode
+                                    ? Colors.white
+                                    : AppTheme.textPrimary,
+                              ),
+                              decoration: InputDecoration(
+                                hintText: 'Max',
+                                hintStyle: TextStyle(
+                                  color: isDarkMode
+                                      ? Colors.white30
+                                      : Colors.grey.shade400,
+                                ),
+                                filled: true,
+                                fillColor: isDarkMode
+                                    ? Colors.white.withOpacity(0.05)
+                                    : Colors.grey.shade100,
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(12),
+                                  borderSide: BorderSide.none,
+                                ),
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 12,
+                                ),
+                                prefixText: '₹ ',
+                                prefixStyle: TextStyle(
+                                  color: isDarkMode
+                                      ? Colors.white54
+                                      : _royalPlum,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                  if (_selectedPreferredClasses.isNotEmpty)
+                  if (_minFeeFilterController.text.isNotEmpty ||
+                      _maxFeeFilterController.text.isNotEmpty)
                     Padding(
                       padding: const EdgeInsets.only(top: 8),
                       child: TextButton.icon(
                         onPressed: () {
                           setState(() {
-                            _selectedPreferredClasses.clear();
+                            _minFeeFilterController.clear();
+                            _maxFeeFilterController.clear();
                           });
                         },
                         icon: const Icon(Icons.clear_all, size: 16),
@@ -1915,368 +3146,261 @@ class _ExploreScreenState extends State<ExploreScreen>
                       ),
                     ),
                 ],
-              ),
 
-              // Fee Range Filter (only for students)
-              if (_userRole != 'teacher') ...[
-                const SizedBox(height: 16),
-                Text(
-                  'Filter by Fee Range (₹/month)',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: isDarkMode ? Colors.white : AppTheme.textPrimary,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'lower range',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: isDarkMode ? Colors.white38 : Colors.grey.shade500,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          TextField(
-                            controller: _minFeeFilterController,
-                            keyboardType: TextInputType.number,
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w500,
-                              color: isDarkMode ? Colors.white : AppTheme.textPrimary,
-                            ),
-                            decoration: InputDecoration(
-                              hintText: 'Min',
-                              hintStyle: TextStyle(
-                                color: isDarkMode ? Colors.white30 : Colors.grey.shade400,
-                              ),
-                              filled: true,
-                              fillColor: isDarkMode ? Colors.white.withOpacity(0.05) : Colors.grey.shade100,
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                borderSide: BorderSide.none,
-                              ),
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                              prefixText: '₹ ',
-                              prefixStyle: TextStyle(
-                                color: isDarkMode ? Colors.white54 : AppTheme.primaryColor,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'higher range',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: isDarkMode ? Colors.white38 : Colors.grey.shade500,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          TextField(
-                            controller: _maxFeeFilterController,
-                            keyboardType: TextInputType.number,
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.w500,
-                              color: isDarkMode ? Colors.white : AppTheme.textPrimary,
-                            ),
-                            decoration: InputDecoration(
-                              hintText: 'Max',
-                              hintStyle: TextStyle(
-                                color: isDarkMode ? Colors.white30 : Colors.grey.shade400,
-                              ),
-                              filled: true,
-                              fillColor: isDarkMode ? Colors.white.withOpacity(0.05) : Colors.grey.shade100,
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(12),
-                                borderSide: BorderSide.none,
-                              ),
-                              contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-                              prefixText: '₹ ',
-                              prefixStyle: TextStyle(
-                                color: isDarkMode ? Colors.white54 : AppTheme.primaryColor,
-                                fontWeight: FontWeight.w600,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                if (_minFeeFilterController.text.isNotEmpty || _maxFeeFilterController.text.isNotEmpty)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: TextButton.icon(
-                      onPressed: () {
-                        setState(() {
-                          _minFeeFilterController.clear();
-                          _maxFeeFilterController.clear();
-                        });
-                      },
-                      icon: const Icon(Icons.clear_all, size: 16),
-                      label: const Text('Clear'),
-                      style: TextButton.styleFrom(
-                        foregroundColor: isDarkMode
-                            ? Colors.white70
-                            : Colors.black87,
-                      ),
+                // Gender Filter (only for students)
+                if (_userRole != 'teacher') ...[
+                  const SizedBox(height: 16),
+                  Text(
+                    'Filter by Gender',
+                    style: TextStyle(
+                      fontSize: 14,
+                      fontWeight: FontWeight.w600,
+                      color: isDarkMode ? Colors.white : AppTheme.textPrimary,
                     ),
                   ),
-              ],
-
-              // Gender Filter (only for students)
-              if (_userRole != 'teacher') ...[
-                const SizedBox(height: 16),
-                Text(
-                  'Filter by Gender',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: isDarkMode ? Colors.white : AppTheme.textPrimary,
-                  ),
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: ChoiceChip(
-                        label: const Text('Male'),
-                        selected: _selectedGender == 'Male',
-                        onSelected: (selected) {
-                          setState(() {
-                            _selectedGender = selected ? 'Male' : null;
-                          });
-                        },
-                        backgroundColor: isDarkMode
-                            ? Colors.grey[800]
-                            : Colors.grey[200],
-                        selectedColor: AppTheme.primaryColor.withOpacity(0.3),
-                        labelStyle: TextStyle(
-                          color: _selectedGender == 'Male'
-                              ? AppTheme.primaryColor
-                              : (isDarkMode ? Colors.white70 : Colors.black87),
-                          fontWeight: _selectedGender == 'Male'
-                              ? FontWeight.w600
-                              : FontWeight.normal,
-                        ),
-                        side: BorderSide(
-                          color: _selectedGender == 'Male'
-                              ? AppTheme.primaryColor
-                              : (isDarkMode
-                                    ? Colors.grey[700]!
-                                    : Colors.grey[400]!),
-                          width: _selectedGender == 'Male' ? 2 : 1,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: ChoiceChip(
-                        label: const Text('Female'),
-                        selected: _selectedGender == 'Female',
-                        onSelected: (selected) {
-                          setState(() {
-                            _selectedGender = selected ? 'Female' : null;
-                          });
-                        },
-                        backgroundColor: isDarkMode
-                            ? Colors.grey[800]
-                            : Colors.grey[200],
-                        selectedColor: AppTheme.primaryColor.withOpacity(0.3),
-                        labelStyle: TextStyle(
-                          color: _selectedGender == 'Female'
-                              ? AppTheme.primaryColor
-                              : (isDarkMode ? Colors.white70 : Colors.black87),
-                          fontWeight: _selectedGender == 'Female'
-                              ? FontWeight.w600
-                              : FontWeight.normal,
-                        ),
-                        side: BorderSide(
-                          color: _selectedGender == 'Female'
-                              ? AppTheme.primaryColor
-                              : (isDarkMode
-                                    ? Colors.grey[700]!
-                                    : Colors.grey[400]!),
-                          width: _selectedGender == 'Female' ? 2 : 1,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                if (_selectedGender != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: TextButton.icon(
-                      onPressed: () {
-                        setState(() {
-                          _selectedGender = null;
-                        });
-                      },
-                      icon: const Icon(Icons.clear_all, size: 16),
-                      label: const Text('Clear'),
-                      style: TextButton.styleFrom(
-                        foregroundColor: isDarkMode
-                            ? Colors.white70
-                            : Colors.black87,
-                      ),
-                    ),
-                  ),
-              ],
-              const SizedBox(height: 24),
-
-              // Search Button
-              Builder(
-                builder: (context) {
-                  // Check if at least one filter is selected
-                  final bool hasFilters = _userRole == 'teacher'
-                      ? _selectedPreferredClasses.isNotEmpty
-                      : (_selectedSubjects.isNotEmpty ||
-                          _selectedPreferredClasses.isNotEmpty ||
-                          _selectedGender != null ||
-                          _minFeeFilterController.text.trim().isNotEmpty ||
-                          _maxFeeFilterController.text.trim().isNotEmpty);
-
-                  return Column(
+                  const SizedBox(height: 8),
+                  Row(
                     children: [
-                      SizedBox(
-                        width: double.infinity,
-                        child: ElevatedButton(
-                          onPressed: (_isSearching || !hasFilters)
-                              ? null
-                              : (_userRole == 'teacher'
-                                    ? _searchNearbyStudents
-                                    : _searchNearbyTeachers),
-                          style: ElevatedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(vertical: 16),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            backgroundColor: AppTheme.primaryColor,
-                            foregroundColor: Colors.white,
-                            disabledBackgroundColor: AppTheme.primaryColor.withOpacity(
-                              0.5,
-                            ),
+                      Expanded(
+                        child: ChoiceChip(
+                          label: const Text('Male'),
+                          selected: _selectedGender == 'Male',
+                          onSelected: (selected) {
+                            setState(() {
+                              _selectedGender = selected ? 'Male' : null;
+                            });
+                          },
+                          backgroundColor: isDarkMode
+                              ? Colors.grey[800]
+                              : Colors.grey[200],
+                          selectedColor: _royalGold.withOpacity(0.38),
+                          labelStyle: TextStyle(
+                            color: _selectedGender == 'Male'
+                                ? _royalPlum
+                                : (isDarkMode
+                                      ? Colors.white70
+                                      : Colors.black87),
+                            fontWeight: _selectedGender == 'Male'
+                                ? FontWeight.w600
+                                : FontWeight.normal,
                           ),
-                          child: _isSearching
-                              ? const SizedBox(
-                                  width: 20,
-                                  height: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    valueColor: AlwaysStoppedAnimation<Color>(
-                                      Colors.white,
+                          side: BorderSide(
+                            color: _selectedGender == 'Male'
+                                ? _royalGold
+                                : (isDarkMode
+                                      ? Colors.grey[700]!
+                                      : _royalGold.withOpacity(0.35)),
+                            width: _selectedGender == 'Male' ? 2 : 1,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: ChoiceChip(
+                          label: const Text('Female'),
+                          selected: _selectedGender == 'Female',
+                          onSelected: (selected) {
+                            setState(() {
+                              _selectedGender = selected ? 'Female' : null;
+                            });
+                          },
+                          backgroundColor: isDarkMode
+                              ? Colors.grey[800]
+                              : Colors.grey[200],
+                          selectedColor: _royalGold.withOpacity(0.38),
+                          labelStyle: TextStyle(
+                            color: _selectedGender == 'Female'
+                                ? _royalPlum
+                                : (isDarkMode
+                                      ? Colors.white70
+                                      : Colors.black87),
+                            fontWeight: _selectedGender == 'Female'
+                                ? FontWeight.w600
+                                : FontWeight.normal,
+                          ),
+                          side: BorderSide(
+                            color: _selectedGender == 'Female'
+                                ? _royalGold
+                                : (isDarkMode
+                                      ? Colors.grey[700]!
+                                      : _royalGold.withOpacity(0.35)),
+                            width: _selectedGender == 'Female' ? 2 : 1,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (_selectedGender != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: TextButton.icon(
+                        onPressed: () {
+                          setState(() {
+                            _selectedGender = null;
+                          });
+                        },
+                        icon: const Icon(Icons.clear_all, size: 16),
+                        label: const Text('Clear'),
+                        style: TextButton.styleFrom(
+                          foregroundColor: isDarkMode
+                              ? Colors.white70
+                              : Colors.black87,
+                        ),
+                      ),
+                    ),
+                ],
+                const SizedBox(height: 24),
+
+                // Search Button
+                Builder(
+                  builder: (context) {
+                    // Check if at least one filter is selected
+                    final bool hasFilters = _userRole == 'teacher'
+                        ? _selectedPreferredClasses.isNotEmpty
+                        : (_selectedSubjects.isNotEmpty ||
+                              _selectedPreferredClasses.isNotEmpty ||
+                              _selectedGender != null ||
+                              _minFeeFilterController.text.trim().isNotEmpty ||
+                              _maxFeeFilterController.text.trim().isNotEmpty);
+
+                    return Column(
+                      children: [
+                        SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton(
+                            onPressed: (_isSearching || !hasFilters)
+                                ? null
+                                : (_userRole == 'teacher'
+                                      ? _searchNearbyStudents
+                                      : _searchNearbyTeachers),
+                            style: ElevatedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(vertical: 16),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              backgroundColor: _royalPlum,
+                              foregroundColor: _royalGold,
+                              disabledBackgroundColor: _royalPlum.withOpacity(
+                                0.45,
+                              ),
+                              disabledForegroundColor: _royalGold.withOpacity(
+                                0.7,
+                              ),
+                            ),
+                            child: _isSearching
+                                ? const SizedBox(
+                                    width: 20,
+                                    height: 20,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                      valueColor: AlwaysStoppedAnimation<Color>(
+                                        Colors.white,
+                                      ),
+                                    ),
+                                  )
+                                : Text(
+                                    _userRole == 'teacher'
+                                        ? 'Search Students'
+                                        : 'Search Teachers',
+                                    style: const TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w600,
                                     ),
                                   ),
-                                )
-                              : Text(
-                                  _userRole == 'teacher'
-                                      ? 'Search Students'
-                                      : 'Search Teachers',
-                                  style: const TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                        ),
-                      ),
-                      if (!hasFilters)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 8),
-                          child: Text(
-                            _userRole == 'teacher'
-                                ? 'Please select at least one class/grade filter'
-                                : 'Please select at least one filter (subject, class, or gender)',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: isDarkMode ? Colors.white54 : Colors.grey[600],
-                            ),
-                            textAlign: TextAlign.center,
                           ),
                         ),
-                    ],
-                  );
-                },
-              ),
-              const SizedBox(height: 20),
+                        if (!hasFilters)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 8),
+                            child: Text(
+                              _userRole == 'teacher'
+                                  ? 'Please select at least one class/grade filter'
+                                  : 'Please select at least one filter (subject, class, or gender)',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: isDarkMode
+                                    ? Colors.white54
+                                    : Colors.grey[600],
+                              ),
+                              textAlign: TextAlign.center,
+                            ),
+                          ),
+                      ],
+                    );
+                  },
+                ),
+                const SizedBox(height: 20),
 
-              // Search Results
-              if (_searchResults.isNotEmpty)
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _userRole == 'teacher'
-                          ? '${_searchResults.length} Students Found'
-                          : '${_searchResults.length} Teachers Found',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                        color: isDarkMode ? Colors.white : AppTheme.textPrimary,
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    ..._searchResults
-                        .map(
-                          (result) => _userRole == 'teacher'
-                              ? _buildStudentCard(result)
-                              : _buildTeacherCard(result),
-                        )
-                        .toList(),
-                  ],
-                )
-              else if (_isSearching)
-                const Center(child: CircularProgressIndicator())
-              else if (_searchController.text.isNotEmpty)
-                Center(
-                  child: Column(
+                // Search Results
+                if (_searchResults.isNotEmpty)
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Icon(
-                        Icons.search_off,
-                        size: 64,
-                        color: isDarkMode ? Colors.grey[600] : Colors.grey[400],
-                      ),
-                      const SizedBox(height: 16),
                       Text(
                         _userRole == 'teacher'
-                            ? 'No students found'
-                            : 'No teachers found',
+                            ? '${_searchResults.length} Students Found'
+                            : '${_searchResults.length} Teachers Found',
                         style: TextStyle(
                           fontSize: 16,
-                          color: isDarkMode ? Colors.white70 : Colors.grey[600],
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Try adjusting your search radius or filters',
-                        style: TextStyle(
-                          fontSize: 14,
+                          fontWeight: FontWeight.w600,
                           color: isDarkMode
-                              ? Colors.grey[500]
-                              : Colors.grey[600],
+                              ? Colors.white
+                              : AppTheme.textPrimary,
                         ),
                       ),
+                      const SizedBox(height: 16),
+                      ..._searchResults
+                          .map(
+                            (result) => _userRole == 'teacher'
+                                ? _buildStudentCard(result)
+                                : _buildTeacherCard(result),
+                          )
+                          .toList(),
                     ],
+                  )
+                else if (_isSearching)
+                  const Center(child: CircularProgressIndicator())
+                else if (_searchController.text.isNotEmpty)
+                  Center(
+                    child: Column(
+                      children: [
+                        Icon(
+                          Icons.search_off,
+                          size: 64,
+                          color: isDarkMode
+                              ? Colors.grey[600]
+                              : Colors.grey[400],
+                        ),
+                        const SizedBox(height: 16),
+                        Text(
+                          _userRole == 'teacher'
+                              ? 'No students found'
+                              : 'No teachers found',
+                          style: TextStyle(
+                            fontSize: 16,
+                            color: isDarkMode
+                                ? Colors.white70
+                                : Colors.grey[600],
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Try adjusting your search radius or filters',
+                          style: TextStyle(
+                            fontSize: 14,
+                            color: isDarkMode
+                                ? Colors.grey[500]
+                                : Colors.grey[600],
+                          ),
+                        ),
+                      ],
+                    ),
                   ),
-                ),
-            ]),
+              ]),
+            ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 
@@ -2456,18 +3580,23 @@ class _ExploreScreenState extends State<ExploreScreen>
         gradient: isPremium
             ? LinearGradient(
                 colors: isDarkMode
-                    ? [const Color(0xFF2E2616), const Color(0xFF1F190D), const Color(0xFF161208)]
-                    : [const Color(0xFFFFFDF5), const Color(0xFFFFF7E6), const Color(0xFFFFF0CC)],
+                    ? [
+                        const Color(0xFF2E2616),
+                        const Color(0xFF1F190D),
+                        const Color(0xFF161208),
+                      ]
+                    : [
+                        const Color(0xFFFFFDF5),
+                        const Color(0xFFFFF7E6),
+                        const Color(0xFFFFF0CC),
+                      ],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               )
             : null,
         borderRadius: BorderRadius.circular(16),
         border: isPremium
-            ? Border.all(
-                color: const Color(0xFFFFD700),
-                width: 1.8,
-              )
+            ? Border.all(color: const Color(0xFFFFD700), width: 1.8)
             : Border.all(
                 color: isDarkMode ? Colors.white12 : Colors.grey.shade200,
                 width: 1,
@@ -2507,7 +3636,7 @@ class _ExploreScreenState extends State<ExploreScreen>
                       radius: 30,
                       backgroundColor: isPremium
                           ? const Color(0xFFFFD700).withOpacity(0.25)
-                          : AppTheme.primaryColor.withOpacity(0.1),
+                          : _royalGold.withOpacity(0.18),
                       child: Text(
                         name.isNotEmpty ? name[0].toUpperCase() : '?',
                         style: TextStyle(
@@ -2515,7 +3644,7 @@ class _ExploreScreenState extends State<ExploreScreen>
                           fontWeight: FontWeight.bold,
                           color: isPremium
                               ? const Color(0xFFD4AF37)
-                              : AppTheme.primaryColor,
+                              : _royalPlum,
                         ),
                       ),
                     ),
@@ -2686,15 +3815,16 @@ class _ExploreScreenState extends State<ExploreScreen>
                 child: ElevatedButton.icon(
                   onPressed: () => _handleMessageTeacher(teacher),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.primaryColor,
+                    backgroundColor: _royalPlum,
+                    foregroundColor: _royalGold,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                     ),
                   ),
-                  icon: const Icon(Icons.message, color: Colors.white, size: 18),
+                  icon: const Icon(Icons.message, color: _royalGold, size: 18),
                   label: const Text(
                     'Message',
-                    style: TextStyle(color: Colors.white),
+                    style: TextStyle(color: _royalGold),
                   ),
                 ),
               ),
@@ -2850,10 +3980,9 @@ class _ExploreScreenState extends State<ExploreScreen>
         student['city'] ??
         student['district'] ??
         user['address'];
-    final address =
-        rawAddress?.toString().trim().isNotEmpty == true
-            ? rawAddress.toString().trim()
-            : 'Not specified';
+    final address = rawAddress?.toString().trim().isNotEmpty == true
+        ? rawAddress.toString().trim()
+        : 'Not specified';
     final guardianName = student['guardianName']?.toString();
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
     final isPremium = _isUserPremium(student);
@@ -2880,18 +4009,23 @@ class _ExploreScreenState extends State<ExploreScreen>
         gradient: isPremium
             ? LinearGradient(
                 colors: isDarkMode
-                    ? [const Color(0xFF2E2616), const Color(0xFF1F190D), const Color(0xFF161208)]
-                    : [const Color(0xFFFFFDF5), const Color(0xFFFFF7E6), const Color(0xFFFFF0CC)],
+                    ? [
+                        const Color(0xFF2E2616),
+                        const Color(0xFF1F190D),
+                        const Color(0xFF161208),
+                      ]
+                    : [
+                        const Color(0xFFFFFDF5),
+                        const Color(0xFFFFF7E6),
+                        const Color(0xFFFFF0CC),
+                      ],
                 begin: Alignment.topLeft,
                 end: Alignment.bottomRight,
               )
             : null,
         borderRadius: BorderRadius.circular(16),
         border: isPremium
-            ? Border.all(
-                color: const Color(0xFFFFD700),
-                width: 1.8,
-              )
+            ? Border.all(color: const Color(0xFFFFD700), width: 1.8)
             : Border.all(
                 color: isDarkMode ? Colors.white12 : Colors.grey.shade200,
                 width: 1,
@@ -2931,7 +4065,7 @@ class _ExploreScreenState extends State<ExploreScreen>
                       radius: 30,
                       backgroundColor: isPremium
                           ? const Color(0xFFFFD700).withOpacity(0.25)
-                          : AppTheme.primaryColor.withOpacity(0.1),
+                          : _royalGold.withOpacity(0.18),
                       child: Text(
                         name.isNotEmpty ? name[0].toUpperCase() : '?',
                         style: TextStyle(
@@ -2939,7 +4073,7 @@ class _ExploreScreenState extends State<ExploreScreen>
                           fontWeight: FontWeight.bold,
                           color: isPremium
                               ? const Color(0xFFD4AF37)
-                              : AppTheme.primaryColor,
+                              : _royalPlum,
                         ),
                       ),
                     ),
@@ -3171,15 +4305,16 @@ class _ExploreScreenState extends State<ExploreScreen>
                 child: ElevatedButton.icon(
                   onPressed: () => _handleMessageStudent(student),
                   style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.primaryColor,
+                    backgroundColor: _royalPlum,
+                    foregroundColor: _royalGold,
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(12),
                     ),
                   ),
-                  icon: const Icon(Icons.message, color: Colors.white, size: 18),
+                  icon: const Icon(Icons.message, color: _royalGold, size: 18),
                   label: const Text(
                     'Message',
-                    style: TextStyle(color: Colors.white),
+                    style: TextStyle(color: _royalGold),
                   ),
                 ),
               ),
@@ -3196,11 +4331,9 @@ class _ExploreScreenState extends State<ExploreScreen>
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: Row(
           children: const [
-            Icon(Icons.lock, color: Color(0xFF6C63FF), size: 28),
+            Icon(Icons.lock, color: _royalPlum, size: 28),
             SizedBox(width: 10),
-            Flexible(
-              child: Text('Premium Feature'),
-            ),
+            Flexible(child: Text('Premium Feature')),
           ],
         ),
         content: Column(
@@ -3220,7 +4353,7 @@ class _ExploreScreenState extends State<ExploreScreen>
             Container(
               padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: const Color(0xFF6C63FF).withOpacity(0.1),
+                color: _royalGold.withOpacity(0.2),
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Row(
@@ -3231,7 +4364,7 @@ class _ExploreScreenState extends State<ExploreScreen>
                     style: TextStyle(
                       fontSize: 24,
                       fontWeight: FontWeight.bold,
-                      color: Color(0xFF6C63FF),
+                      color: _royalPlum,
                     ),
                   ),
                   Text(
@@ -3259,7 +4392,7 @@ class _ExploreScreenState extends State<ExploreScreen>
               );
             },
             style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF6C63FF),
+              backgroundColor: _royalPlum,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(10),
               ),
@@ -3279,13 +4412,156 @@ class _ExploreScreenState extends State<ExploreScreen>
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
         children: [
-          const Icon(Icons.check_circle, color: Color(0xFF6C63FF), size: 20),
+          const Icon(Icons.check_circle, color: _royalGold, size: 20),
           const SizedBox(width: 8),
           Text(feature),
         ],
       ),
     );
   }
+}
+
+class _RotatingExploreHint extends StatefulWidget {
+  final List<String> hints;
+  final TextStyle style;
+
+  const _RotatingExploreHint({required this.hints, required this.style});
+
+  @override
+  State<_RotatingExploreHint> createState() => _RotatingExploreHintState();
+}
+
+class _RotatingExploreHintState extends State<_RotatingExploreHint> {
+  Timer? _timer;
+  int _index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 3), (_) {
+      if (!mounted || widget.hints.isEmpty) return;
+      setState(() => _index = (_index + 1) % widget.hints.length);
+    });
+  }
+
+  @override
+  void didUpdateWidget(covariant _RotatingExploreHint oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.hints != widget.hints) _index = 0;
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.hints.isEmpty) return const SizedBox.shrink();
+    final text = widget.hints[_index % widget.hints.length];
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 480),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (child, animation) => ClipRect(
+        child: FadeTransition(
+          opacity: animation,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: const Offset(0, 0.55),
+              end: Offset.zero,
+            ).animate(animation),
+            child: child,
+          ),
+        ),
+      ),
+      child: Text(
+        text,
+        key: ValueKey(text),
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: widget.style,
+      ),
+    );
+  }
+}
+
+class _SnowfallPainter extends CustomPainter {
+  final double progress;
+
+  const _SnowfallPainter({required this.progress});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const locations = [
+      Offset(0.08, 0.18),
+      Offset(0.34, 0.24),
+      Offset(0.68, 0.16),
+      Offset(0.91, 0.24),
+      Offset(0.14, 0.42),
+      Offset(0.48, 0.38),
+      Offset(0.79, 0.46),
+      Offset(0.94, 0.62),
+      Offset(0.12, 0.74),
+      Offset(0.54, 0.7),
+    ];
+
+    for (var index = 0; index < locations.length; index++) {
+      final drift = (progress * 0.14 + index * 0.19) % 0.18;
+      final point = Offset(
+        locations[index].dx * size.width,
+        ((locations[index].dy + drift) % 0.86) * size.height,
+      );
+      final shimmer = (math.sin(progress * math.pi * 2 + index * 1.4) + 1) / 2;
+      _drawSnowflake(
+        canvas,
+        point,
+        radius: 4.4 + (index % 3) * 1.3,
+        opacity: 0.12 + shimmer * 0.14,
+        rotation: progress * math.pi * 2 + index,
+      );
+    }
+  }
+
+  void _drawSnowflake(
+    Canvas canvas,
+    Offset center, {
+    required double radius,
+    required double opacity,
+    required double rotation,
+  }) {
+    final paint = Paint()
+      ..color = Colors.white.withOpacity(opacity)
+      ..strokeWidth = 1.05
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+
+    canvas.save();
+    canvas.translate(center.dx, center.dy);
+    canvas.rotate(rotation);
+    for (var arm = 0; arm < 6; arm++) {
+      canvas.save();
+      canvas.rotate(arm * math.pi / 3);
+      canvas.drawLine(Offset.zero, Offset(0, -radius), paint);
+      canvas.drawLine(
+        Offset(0, -radius * 0.52),
+        Offset(-radius * 0.22, -radius * 0.76),
+        paint,
+      );
+      canvas.drawLine(
+        Offset(0, -radius * 0.52),
+        Offset(radius * 0.22, -radius * 0.76),
+        paint,
+      );
+      canvas.restore();
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_SnowfallPainter oldDelegate) =>
+      oldDelegate.progress != progress;
 }
 
 // Animated 3D Subject Card Widget
@@ -3315,22 +4591,21 @@ class _AnimatedSubjectCardState extends State<_AnimatedSubjectCard>
   void initState() {
     super.initState();
     _controller = AnimationController(
-      duration: Duration(milliseconds: 600 + (widget.index * 100)),
+      duration: Duration(milliseconds: 380 + (widget.index * 45)),
       vsync: this,
     );
 
     _scaleAnimation = Tween<double>(
-      begin: 0.0,
+      begin: 0.96,
       end: 1.0,
-    ).animate(CurvedAnimation(parent: _controller, curve: Curves.elasticOut));
+    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic));
 
     _slideAnimation = Tween<double>(
-      begin: 50.0,
+      begin: 18.0,
       end: 0.0,
     ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic));
 
-    // Start animation
-    Future.delayed(Duration(milliseconds: widget.index * 100), () {
+    Future.delayed(Duration(milliseconds: widget.index * 45), () {
       if (mounted) {
         _controller.forward();
       }
@@ -3348,127 +4623,138 @@ class _AnimatedSubjectCardState extends State<_AnimatedSubjectCard>
     return AnimatedBuilder(
       animation: _controller,
       builder: (context, child) {
-        return Transform.translate(
-          offset: Offset(0, _slideAnimation.value),
-          child: Transform.scale(
-            scale: _scaleAnimation.value,
-            child: MouseRegion(
-              onEnter: (_) => setState(() => _isHovered = true),
-              onExit: (_) => setState(() => _isHovered = false),
-              child: GestureDetector(
-                onTap: widget.onTap,
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  transform: Matrix4.identity()
-                    ..setEntry(3, 2, 0.001)
-                    ..rotateX(_isHovered ? -0.05 : 0.0)
-                    ..rotateY(_isHovered ? 0.05 : 0.0),
+        return Opacity(
+          opacity: _controller.value,
+          child: Transform.translate(
+            offset: Offset(0, _slideAnimation.value),
+            child: Transform.scale(
+              scale: _scaleAnimation.value,
+              child: MouseRegion(
+                onEnter: (_) => setState(() => _isHovered = true),
+                onExit: (_) => setState(() => _isHovered = false),
+                child: GestureDetector(
+                  onTap: widget.onTap,
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 200),
-                    transform: Matrix4.translationValues(
-                      0,
-                      _isHovered ? -8 : 0,
-                      0,
-                    ),
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(24),
-                      boxShadow: [
-                        BoxShadow(
-                          color: widget.subject.color.withOpacity(
-                            _isHovered ? 0.4 : 0.2,
+                    transform: Matrix4.identity()
+                      ..setEntry(3, 2, 0.001)
+                      ..rotateX(_isHovered ? -0.05 : 0.0)
+                      ..rotateY(_isHovered ? 0.05 : 0.0),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 200),
+                      transform: Matrix4.translationValues(
+                        0,
+                        _isHovered ? -8 : 0,
+                        0,
+                      ),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(24),
+                        boxShadow: [
+                          BoxShadow(
+                            color: const Color(
+                              0xFFE8C66E,
+                            ).withOpacity(_isHovered ? 0.34 : 0.17),
+                            blurRadius: _isHovered ? 18 : 11,
+                            offset: Offset(0, _isHovered ? 10 : 5),
                           ),
-                          blurRadius: _isHovered ? 20 : 12,
-                          offset: Offset(0, _isHovered ? 12 : 6),
-                        ),
-                      ],
-                    ),
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(24),
-                      child: Container(
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [
-                              widget.subject.color,
-                              widget.subject.color.withOpacity(0.8),
+                        ],
+                      ),
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(24),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: const [
+                                Color(0xFFA32A32),
+                                Color(0xFF4A1219),
+                              ],
+                            ),
+                          ),
+                          child: Stack(
+                            children: [
+                              // Background pattern
+                              Positioned(
+                                right: -20,
+                                top: -20,
+                                child: Container(
+                                  width: 100,
+                                  height: 100,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: const Color(
+                                      0xFFE8C66E,
+                                    ).withOpacity(0.1),
+                                  ),
+                                ),
+                              ),
+                              Positioned(
+                                left: -30,
+                                bottom: -30,
+                                child: Container(
+                                  width: 120,
+                                  height: 120,
+                                  decoration: BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: const Color(
+                                      0xFFE8C66E,
+                                    ).withOpacity(0.07),
+                                  ),
+                                ),
+                              ),
+                              // Content
+                              Padding(
+                                padding: const EdgeInsets.all(20),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisAlignment:
+                                      MainAxisAlignment.spaceBetween,
+                                  children: [
+                                    Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.all(12),
+                                          decoration: BoxDecoration(
+                                            color: const Color(
+                                              0xFFE8C66E,
+                                            ).withOpacity(0.16),
+                                            borderRadius: BorderRadius.circular(
+                                              12,
+                                            ),
+                                          ),
+                                          child: Icon(
+                                            _getSubjectIcon(
+                                              widget.subject.name,
+                                            ),
+                                            color: const Color(0xFFFFD976),
+                                            size: 32,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 16),
+                                        FittedBox(
+                                          fit: BoxFit.scaleDown,
+                                          alignment: Alignment.centerLeft,
+                                          child: Text(
+                                            widget.subject.name,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 20,
+                                              fontWeight: FontWeight.bold,
+                                              letterSpacing: 0.5,
+                                            ),
+                                            maxLines: 1,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ],
                           ),
-                        ),
-                        child: Stack(
-                          children: [
-                            // Background pattern
-                            Positioned(
-                              right: -20,
-                              top: -20,
-                              child: Container(
-                                width: 100,
-                                height: 100,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: Colors.white.withOpacity(0.1),
-                                ),
-                              ),
-                            ),
-                            Positioned(
-                              left: -30,
-                              bottom: -30,
-                              child: Container(
-                                width: 120,
-                                height: 120,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: Colors.white.withOpacity(0.1),
-                                ),
-                              ),
-                            ),
-                            // Content
-                            Padding(
-                              padding: const EdgeInsets.all(20),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Container(
-                                        padding: const EdgeInsets.all(12),
-                                        decoration: BoxDecoration(
-                                          color: Colors.white.withOpacity(0.2),
-                                          borderRadius: BorderRadius.circular(
-                                            12,
-                                          ),
-                                        ),
-                                        child: Icon(
-                                          _getSubjectIcon(widget.subject.name),
-                                          color: Colors.white,
-                                          size: 32,
-                                        ),
-                                      ),
-                                      const SizedBox(height: 16),
-                                      FittedBox(
-                                        fit: BoxFit.scaleDown,
-                                        alignment: Alignment.centerLeft,
-                                        child: Text(
-                                          widget.subject.name,
-                                          style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 20,
-                                            fontWeight: FontWeight.bold,
-                                            letterSpacing: 0.5,
-                                          ),
-                                          maxLines: 1,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
                         ),
                       ),
                     ),
