@@ -6,11 +6,12 @@ import '../../services/fcm_service.dart';
 import 'explore_screen.dart';
 import 'messages_screen.dart';
 import 'account_screen.dart';
+import 'spaces_screen.dart';
 
 class MainNavigation extends StatefulWidget {
   const MainNavigation({super.key, this.initialIndex = 1});
 
-  final int initialIndex; // 0=Messages, 1=Explore, 2=Account
+  final int initialIndex; // 0=Messages, 1=Explore, 2=Spaces, 3=Account
 
   @override
   State<MainNavigation> createState() => _MainNavigationState();
@@ -19,21 +20,25 @@ class MainNavigation extends StatefulWidget {
 class _MainNavigationState extends State<MainNavigation>
     with SingleTickerProviderStateMixin {
   late int _currentIndex;
-  final GlobalNotificationManager _notificationManager = GlobalNotificationManager();
+  bool _spacesEditing = false;
+  final GlobalNotificationManager _notificationManager =
+      GlobalNotificationManager();
   late PageController _pageController;
 
   @override
   void initState() {
     super.initState();
-    _currentIndex = widget.initialIndex.clamp(0, 2);
+    _currentIndex = widget.initialIndex.clamp(0, 3);
     _pageController = PageController(initialPage: _currentIndex);
     print('🔔 MainNavigation initState - setting up notification manager');
     // Initialize global notification manager after first frame
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (mounted) {
-        print('🔔 MainNavigation: Initializing notification manager with context');
+        print(
+          '🔔 MainNavigation: Initializing notification manager with context',
+        );
         _notificationManager.initialize(context);
-        
+
         // Handle pending initial message from terminated state
         // Wait a bit more to ensure navigator is fully ready
         await Future.delayed(const Duration(milliseconds: 300));
@@ -59,9 +64,19 @@ class _MainNavigationState extends State<MainNavigation>
     super.dispose();
   }
 
-  final List<Widget> _screens = [
+  late final List<Widget> _screens = [
     const MessagesScreen(),
     const ExploreScreen(),
+    SpacesScreen(
+      onEditingChanged: (editing) {
+        if (mounted) setState(() => _spacesEditing = editing);
+      },
+      onOpenMessages: () => _pageController.animateToPage(
+        0,
+        duration: const Duration(milliseconds: 300),
+        curve: Curves.easeInOutCubic,
+      ),
+    ),
     const AccountScreen(),
   ];
 
@@ -75,7 +90,9 @@ class _MainNavigationState extends State<MainNavigation>
             _currentIndex = index;
           });
         },
-        physics: const BouncingScrollPhysics(),
+        physics: _spacesEditing
+            ? const NeverScrollableScrollPhysics()
+            : const BouncingScrollPhysics(),
         children: _screens,
       ),
       bottomNavigationBar: Consumer<ThemeNotifier>(
@@ -109,6 +126,7 @@ class _MainNavigationState extends State<MainNavigation>
                       label: 'Messages',
                       index: 0,
                       isDarkMode: isDarkMode,
+                      enabled: !_spacesEditing,
                     ),
                     _buildNavItem(
                       icon: Icons.explore_outlined,
@@ -116,13 +134,23 @@ class _MainNavigationState extends State<MainNavigation>
                       label: 'Explore',
                       index: 1,
                       isDarkMode: isDarkMode,
+                      enabled: !_spacesEditing,
+                    ),
+                    _buildNavItem(
+                      icon: Icons.auto_awesome_mosaic_outlined,
+                      activeIcon: Icons.auto_awesome_mosaic_rounded,
+                      label: 'Spaces',
+                      index: 2,
+                      isDarkMode: isDarkMode,
+                      enabled: !_spacesEditing,
                     ),
                     _buildNavItem(
                       icon: Icons.person_outline_rounded,
                       activeIcon: Icons.person_rounded,
                       label: 'Account',
-                      index: 2,
+                      index: 3,
                       isDarkMode: isDarkMode,
+                      enabled: !_spacesEditing,
                     ),
                   ],
                 ),
@@ -140,20 +168,23 @@ class _MainNavigationState extends State<MainNavigation>
     required String label,
     required int index,
     required bool isDarkMode,
+    bool enabled = true,
   }) {
     final isActive = _currentIndex == index;
 
     return GestureDetector(
-      onTap: () {
-        _pageController.animateToPage(
-          index,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeInOutCubic,
-        );
-      },
+      onTap: enabled
+          ? () {
+              _pageController.animateToPage(
+                index,
+                duration: const Duration(milliseconds: 300),
+                curve: Curves.easeInOutCubic,
+              );
+            }
+          : null,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
         decoration: BoxDecoration(
           color: isActive
               ? AppTheme.primaryColor.withOpacity(0.1)
