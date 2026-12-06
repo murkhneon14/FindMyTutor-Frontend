@@ -99,6 +99,7 @@ class ApiConfig {
   static String get boostVerify => '$baseUrl/api/boost/verify';
 
   // Spaces endpoints
+  static String get spacesPublic => '$baseUrl/api/spaces';
   static String get spacesMe => '$baseUrl/api/spaces/me';
   static String get spacesUploadImage => '$baseUrl/api/spaces/upload-image';
   static String spaceByUserId(String userId) => '$baseUrl/api/spaces/$userId';

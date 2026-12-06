@@ -65,6 +65,7 @@ class _SpacesScreenState extends State<SpacesScreen>
   String _communityFilter = 'All';
   final List<Map<String, dynamic>> _communitySpaces = [];
   bool _animated = true;
+  bool _isPublished = false;
   bool _loading = true;
   late final AnimationController _sparkleController;
   final List<_SpaceBlock> _blocks = [];
@@ -90,6 +91,22 @@ class _SpacesScreenState extends State<SpacesScreen>
   Future<void> _loadCommunitySpaces() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      final currentUserId = prefs.getString('user_id');
+
+      // Prefer the public published-Spaces endpoint
+      final published = await _fetchPublishedSpaces(currentUserId);
+      if (published.isNotEmpty) {
+        if (!mounted) return;
+        setState(() {
+          _communitySpaces
+            ..clear()
+            ..addAll(published);
+          _loadingCommunitySpaces = false;
+        });
+        return;
+      }
+
+      // Fallback to verified teachers / students when no Spaces are published yet
       final token = prefs.getString('auth_token');
       if (token == null || token.isEmpty) {
         if (mounted) setState(() => _loadingCommunitySpaces = false);
@@ -99,7 +116,6 @@ class _SpacesScreenState extends State<SpacesScreen>
         _fetchCommunityProfiles(ApiConfig.allTeachers, token, 'Tutor'),
         _fetchCommunityProfiles(ApiConfig.allStudents, token, 'Student'),
       ]);
-      final currentUserId = prefs.getString('user_id');
       final seen = <String>{};
       final profiles = results.expand((list) => list).where((profile) {
         final id = profile['_id']?.toString() ?? profile['id']?.toString();
@@ -116,6 +132,52 @@ class _SpacesScreenState extends State<SpacesScreen>
     } catch (error) {
       debugPrint('Community Spaces load failed: $error');
       if (mounted) setState(() => _loadingCommunitySpaces = false);
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _fetchPublishedSpaces(
+    String? currentUserId,
+  ) async {
+    try {
+      final response = await http
+          .get(Uri.parse('${ApiConfig.spacesPublic}?page=1&limit=30'))
+          .timeout(const Duration(seconds: 10));
+      if (response.statusCode != 200 || response.body.trim().startsWith('<')) {
+        return [];
+      }
+      final decoded = jsonDecode(response.body);
+      if (decoded is! Map || decoded['spaces'] is! List) return [];
+      final rows = decoded['spaces'] as List<dynamic>;
+      return rows
+          .whereType<Map>()
+          .map((entry) {
+            final space = Map<String, dynamic>.from(entry);
+            final id = space['userId']?.toString();
+            if (id == null || id.isEmpty || id == currentUserId) return null;
+            final roleRaw = (space['role'] ?? '').toString().toLowerCase();
+            final role = roleRaw == 'teacher' ? 'Tutor' : 'Student';
+            final name = (space['name'] ?? 'Learner').toString();
+            final intro = (space['intro'] ?? '').toString().trim();
+            final avatar = (space['avatarPath'] ?? '').toString();
+            final bg = (space['backgroundPath'] ?? '').toString();
+            return {
+              ...space,
+              '_id': id,
+              'displayName': name,
+              'spaceSubtitle': intro.isNotEmpty
+                  ? intro
+                  : (space['handle']?.toString().isNotEmpty == true
+                        ? space['handle'].toString()
+                        : '$role · FindMyTutor'),
+              'spaceRole': role,
+              'spaceImage': avatar.isNotEmpty ? avatar : bg,
+            };
+          })
+          .whereType<Map<String, dynamic>>()
+          .toList();
+    } catch (error) {
+      debugPrint('Could not load published Spaces: $error');
+      return [];
     }
   }
 
@@ -256,6 +318,7 @@ class _SpacesScreenState extends State<SpacesScreen>
         _palette = (saved['palette'] as num?)?.toInt() ?? 0;
         _playerStyle = (saved['playerStyle'] as num?)?.toInt() ?? 1;
         _animated = saved['animated'] as bool? ?? true;
+        _isPublished = saved['isPublished'] as bool? ?? false;
         final savedBlocks = saved['blocks'] as List<dynamic>?;
         if (savedBlocks != null) {
           _blocks.clear();
@@ -494,6 +557,7 @@ class _SpacesScreenState extends State<SpacesScreen>
       'palette': _palette,
       'playerStyle': _playerStyle,
       'animated': _animated,
+      'isPublished': _isPublished,
       'blocks': _blocks.map((e) => e.toJson()).toList(),
     };
     await prefs.setString(_storageKey, jsonEncode(payload));
@@ -1069,6 +1133,29 @@ class _SpacesScreenState extends State<SpacesScreen>
                     ),
                   ],
                 ],
+              ),
+              const SizedBox(height: 12),
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'Publish Space publicly',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                subtitle: Text(
+                  _isPublished
+                      ? 'Visible in Community Spaces'
+                      : 'Private (only visible to you)',
+                  style: const TextStyle(color: Colors.white60, fontSize: 12),
+                ),
+                value: _isPublished,
+                onChanged: (value) {
+                  setState(() => _isPublished = value);
+                  sheetSetState(() {});
+                  _save();
+                },
               ),
               const SizedBox(height: 12),
               Row(
