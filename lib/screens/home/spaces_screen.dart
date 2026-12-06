@@ -80,6 +80,7 @@ class _SpacesScreenState extends State<SpacesScreen>
       duration: const Duration(milliseconds: 1900),
     )..repeat(reverse: true);
     _loadSpace();
+    _loadCommunitySpaces();
   }
 
   @override
@@ -92,41 +93,12 @@ class _SpacesScreenState extends State<SpacesScreen>
     try {
       final prefs = await SharedPreferences.getInstance();
       final currentUserId = prefs.getString('user_id');
-
-      // Prefer the public published-Spaces endpoint
       final published = await _fetchPublishedSpaces(currentUserId);
-      if (published.isNotEmpty) {
-        if (!mounted) return;
-        setState(() {
-          _communitySpaces
-            ..clear()
-            ..addAll(published);
-          _loadingCommunitySpaces = false;
-        });
-        return;
-      }
-
-      // Fallback to verified teachers / students when no Spaces are published yet
-      final token = prefs.getString('auth_token');
-      if (token == null || token.isEmpty) {
-        if (mounted) setState(() => _loadingCommunitySpaces = false);
-        return;
-      }
-      final results = await Future.wait([
-        _fetchCommunityProfiles(ApiConfig.allTeachers, token, 'Tutor'),
-        _fetchCommunityProfiles(ApiConfig.allStudents, token, 'Student'),
-      ]);
-      final seen = <String>{};
-      final profiles = results.expand((list) => list).where((profile) {
-        final id = profile['_id']?.toString() ?? profile['id']?.toString();
-        if (id == null || id == currentUserId || !seen.add(id)) return false;
-        return true;
-      }).toList();
       if (!mounted) return;
       setState(() {
         _communitySpaces
           ..clear()
-          ..addAll(profiles);
+          ..addAll(published);
         _loadingCommunitySpaces = false;
       });
     } catch (error) {
@@ -615,9 +587,7 @@ class _SpacesScreenState extends State<SpacesScreen>
     request.headers['X-File-Name'] = fileName;
     request.bodyBytes = bytes;
 
-    final streamed = await request.send().timeout(
-      const Duration(seconds: 45),
-    );
+    final streamed = await request.send().timeout(const Duration(seconds: 45));
     final response = await http.Response.fromStream(streamed);
     Map<String, dynamic> data;
     try {
@@ -670,12 +640,10 @@ class _SpacesScreenState extends State<SpacesScreen>
   }
 
   bool _imageExists(String path) =>
-      path.isNotEmpty &&
-      (_isRemoteImage(path) || File(path).existsSync());
+      path.isNotEmpty && (_isRemoteImage(path) || File(path).existsSync());
 
-  ImageProvider<Object> _imageProvider(String path) => _isRemoteImage(path)
-      ? NetworkImage(path)
-      : FileImage(File(path));
+  ImageProvider<Object> _imageProvider(String path) =>
+      _isRemoteImage(path) ? NetworkImage(path) : FileImage(File(path));
 
   Widget _spaceImage(String path, {BoxFit fit = BoxFit.cover}) => Image(
     image: _imageProvider(path),
@@ -779,14 +747,10 @@ class _SpacesScreenState extends State<SpacesScreen>
             _field(website, 'Website link'),
             _field(social, 'Social link'),
             const SizedBox(height: 16),
-            _sheetButton(
-              'Profile photo',
-              Icons.camera_alt_outlined,
-              () {
-                Navigator.pop(context);
-                _pickImage(background: false);
-              },
-            ),
+            _sheetButton('Profile photo', Icons.camera_alt_outlined, () {
+              Navigator.pop(context);
+              _pickImage(background: false);
+            }),
             const SizedBox(height: 16),
             _applyButton('Save my space', () async {
               setState(() {
@@ -1517,7 +1481,36 @@ class _SpacesScreenState extends State<SpacesScreen>
                   child: ListView(
                     physics: const BouncingScrollPhysics(),
                     padding: const EdgeInsets.fromLTRB(12, 3, 12, 190),
-                    children: [_myPortfolioCard()],
+                    children: [
+                      _myPortfolioCard(),
+                      if (_loadingCommunitySpaces)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 34),
+                          child: Center(child: CircularProgressIndicator()),
+                        )
+                      else if (_communitySpaces.isEmpty)
+                        _communityEmptyState()
+                      else ...[
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+                          child: Text(
+                            'COMMUNITY SPACES',
+                            style: TextStyle(
+                              color: const Color(0xFF78847A),
+                              fontSize: 10,
+                              letterSpacing: 1.4,
+                              fontWeight: FontWeight.w900,
+                            ),
+                          ),
+                        ),
+                        for (
+                          var index = 0;
+                          index < _communitySpaces.length;
+                          index++
+                        )
+                          _communitySpaceCard(_communitySpaces[index], index),
+                      ],
+                    ],
                   ),
                 ),
               ],
@@ -1709,20 +1702,14 @@ class _SpacesScreenState extends State<SpacesScreen>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 76,
-            height: 76,
-            decoration: const BoxDecoration(
-              color: Color(0xFFE4EEDB),
-              shape: BoxShape.circle,
-            ),
-            child: const Icon(
-              Icons.auto_awesome,
-              color: Color(0xFF416D49),
-              size: 34,
+          Semantics(
+            label: 'A little illustrated postcard for the Spaces community',
+            child: const CustomPaint(
+              size: Size(112, 88),
+              painter: _CommunityPostcardPainter(),
             ),
           ),
-          const SizedBox(height: 17),
+          const SizedBox(height: 11),
           const Text(
             'Your people are finding their space.',
             textAlign: TextAlign.center,
@@ -2244,8 +2231,7 @@ class _SpacesScreenState extends State<SpacesScreen>
                   color: Colors.white.withOpacity(.18),
                   borderRadius: BorderRadius.circular(38),
                   border: Border.all(color: Colors.white, width: 2),
-                  image:
-                      _imageExists(_avatarPath)
+                  image: _imageExists(_avatarPath)
                       ? DecorationImage(
                           image: _imageProvider(_avatarPath),
                           fit: BoxFit.cover,
@@ -2570,8 +2556,12 @@ class _SpacesScreenState extends State<SpacesScreen>
                         ? null
                         : () async {
                             setSheetState(() => processing = true);
-                            final plan = selectedPlan == 0 ? 'weekly' : 'monthly';
-                            final orderRes = await BoostService().createOrder(plan: plan);
+                            final plan = selectedPlan == 0
+                                ? 'weekly'
+                                : 'monthly';
+                            final orderRes = await BoostService().createOrder(
+                              plan: plan,
+                            );
                             if (!mounted) return;
                             if (orderRes['success'] != true) {
                               setSheetState(() => processing = false);
@@ -2602,12 +2592,13 @@ class _SpacesScreenState extends State<SpacesScreen>
                                   : '30-Day Profile Boost (10 km)',
                               userEmail: email,
                               onSuccess: (res) async {
-                                final verified = await BoostService().verifyPayment(
-                                  boostId: boostId,
-                                  orderId: res.orderId ?? orderId,
-                                  paymentId: res.paymentId ?? '',
-                                  signature: res.signature ?? '',
-                                );
+                                final verified = await BoostService()
+                                    .verifyPayment(
+                                      boostId: boostId,
+                                      orderId: res.orderId ?? orderId,
+                                      paymentId: res.paymentId ?? '',
+                                      signature: res.signature ?? '',
+                                    );
                                 if (!mounted) return;
                                 setSheetState(() => processing = false);
                                 if (Navigator.canPop(sheetContext)) {
@@ -2618,9 +2609,9 @@ class _SpacesScreenState extends State<SpacesScreen>
                                     content: Text(
                                       verified['success'] == true
                                           ? (verified['message']?.toString() ??
-                                              'Profile boost activated!')
+                                                'Profile boost activated!')
                                           : (verified['error']?.toString() ??
-                                              'Payment verification failed'),
+                                                'Payment verification failed'),
                                     ),
                                   ),
                                 );
@@ -2631,7 +2622,8 @@ class _SpacesScreenState extends State<SpacesScreen>
                                 ScaffoldMessenger.of(this.context).showSnackBar(
                                   SnackBar(
                                     content: Text(
-                                      err.message ?? 'Payment cancelled or failed',
+                                      err.message ??
+                                          'Payment cancelled or failed',
                                     ),
                                   ),
                                 );
@@ -3163,145 +3155,143 @@ class _SpacesScreenState extends State<SpacesScreen>
     ),
   );
 
-  Widget _boardAboutContents(
-    _SpaceBlock about,
-    _SpaceBlock interests,
-  ) => Column(
-    children: [
-      Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+  Widget _boardAboutContents(_SpaceBlock about, _SpaceBlock interests) =>
+      Column(
         children: [
-          SizedBox(
-            width: 92,
-            child: Column(
-              children: [
-                Text(
-                  _handle,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 10,
-                    color: Color(0xFF555A65),
-                  ),
-                ),
-                const SizedBox(height: 5),
-                Text(
-                  _role == 'teacher' ? 'teacher · mentor' : 'student · dreamer',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 9,
-                    color: Color(0xFF6E7380),
-                  ),
-                ),
-                const SizedBox(height: 8),
-                InkWell(
-                  onTap: _editing
-                      ? () => _pickImage(background: false)
-                      : _requestProfileEdit,
-                  child: Container(
-                    height: 112,
-                    width: 92,
-                    clipBehavior: Clip.antiAlias,
-                    decoration: BoxDecoration(
-                      color: _colors[0].withOpacity(.55),
-                      borderRadius: BorderRadius.circular(10),
-                      image:
-                          _imageExists(_avatarPath)
-                          ? DecorationImage(
-                              image: _imageProvider(_avatarPath),
-                              fit: BoxFit.cover,
-                              alignment: Alignment.center,
-                            )
-                          : null,
-                    ),
-                    child:
-                        _imageExists(_avatarPath)
-                        ? const SizedBox.expand()
-                        : const Center(
-                            child: Text(
-                              '✿',
-                              style: TextStyle(
-                                fontSize: 42,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
-                  ),
-                ),
-                const SizedBox(height: 9),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    '▰  ARCHIVE\n↳  LINKS',
-                    style: const TextStyle(
-                      fontFamily: 'monospace',
-                      fontSize: 9,
-                      height: 1.7,
-                      color: Color(0xFF737986),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                width: 92,
+                child: Column(
                   children: [
-                    Expanded(
-                      child: _boardTextBox(
-                        'WHAT I ADORE',
-                        _intro,
-                        onTap: _editProfile,
+                    Text(
+                      _handle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 10,
+                        color: Color(0xFF555A65),
                       ),
                     ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: _boardTextBox(
-                        _role == 'teacher' ? 'WHAT I TEACH' : 'WHAT I DO',
-                        about.body,
-                        onTap: () => _editBlock(_blocks.indexOf(about)),
+                    const SizedBox(height: 5),
+                    Text(
+                      _role == 'teacher'
+                          ? 'teacher · mentor'
+                          : 'student · dreamer',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(
+                        fontFamily: 'monospace',
+                        fontSize: 9,
+                        color: Color(0xFF6E7380),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    InkWell(
+                      onTap: _editing
+                          ? () => _pickImage(background: false)
+                          : _requestProfileEdit,
+                      child: Container(
+                        height: 112,
+                        width: 92,
+                        clipBehavior: Clip.antiAlias,
+                        decoration: BoxDecoration(
+                          color: _colors[0].withOpacity(.55),
+                          borderRadius: BorderRadius.circular(10),
+                          image: _imageExists(_avatarPath)
+                              ? DecorationImage(
+                                  image: _imageProvider(_avatarPath),
+                                  fit: BoxFit.cover,
+                                  alignment: Alignment.center,
+                                )
+                              : null,
+                        ),
+                        child: _imageExists(_avatarPath)
+                            ? const SizedBox.expand()
+                            : const Center(
+                                child: Text(
+                                  '✿',
+                                  style: TextStyle(
+                                    fontSize: 42,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
+                      ),
+                    ),
+                    const SizedBox(height: 9),
+                    Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        '▰  ARCHIVE\n↳  LINKS',
+                        style: const TextStyle(
+                          fontFamily: 'monospace',
+                          fontSize: 9,
+                          height: 1.7,
+                          color: Color(0xFF737986),
+                        ),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 8),
-                Row(children: List.generate(3, _boardPhotoTile)),
-                const SizedBox(height: 8),
-                _boardTextBox(
-                  'YES♡YES',
-                  interests.body,
-                  maxLines: 3,
-                  onTap: () => _editBlock(_blocks.indexOf(interests)),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Column(
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Expanded(
+                          child: _boardTextBox(
+                            'WHAT I ADORE',
+                            _intro,
+                            onTap: _editProfile,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: _boardTextBox(
+                            _role == 'teacher' ? 'WHAT I TEACH' : 'WHAT I DO',
+                            about.body,
+                            onTap: () => _editBlock(_blocks.indexOf(about)),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    Row(children: List.generate(3, _boardPhotoTile)),
+                    const SizedBox(height: 8),
+                    _boardTextBox(
+                      'YES♡YES',
+                      interests.body,
+                      maxLines: 3,
+                      onTap: () => _editBlock(_blocks.indexOf(interests)),
+                    ),
+                  ],
                 ),
-              ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Text(
+              _social.isNotEmpty
+                  ? '■ find me at  $_social'
+                  : '■ a tiny space made with ♡',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontFamily: 'monospace',
+                fontSize: 9,
+                color: Color(0xFF858993),
+              ),
             ),
           ),
         ],
-      ),
-      const SizedBox(height: 8),
-      Align(
-        alignment: Alignment.centerLeft,
-        child: Text(
-          _social.isNotEmpty
-              ? '■ find me at  $_social'
-              : '■ a tiny space made with ♡',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            fontFamily: 'monospace',
-            fontSize: 9,
-            color: Color(0xFF858993),
-          ),
-        ),
-      ),
-    ],
-  );
+      );
 
   Widget _boardInterestContents(_SpaceBlock interests) => Column(
     crossAxisAlignment: CrossAxisAlignment.start,
@@ -4742,6 +4732,144 @@ class _SpacesScreenState extends State<SpacesScreen>
       ),
     ),
   );
+}
+
+class _CommunityPostcardPainter extends CustomPainter {
+  const _CommunityPostcardPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final scale = math.min(size.width / 112, size.height / 88);
+    canvas.save();
+    canvas.translate(
+      (size.width - 112 * scale) / 2,
+      (size.height - 88 * scale) / 2,
+    );
+    canvas.scale(scale);
+
+    final shadow = Paint()
+      ..color = const Color(0x252C382F)
+      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 5);
+    canvas.drawOval(const Rect.fromLTWH(21, 71, 73, 10), shadow);
+
+    // A tucked note peeking from behind the postcard.
+    canvas.save();
+    canvas.translate(66, 43);
+    canvas.rotate(.11);
+    final back = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(-21, -31, 45, 59),
+      const Radius.circular(5),
+    );
+    canvas.drawRRect(back, Paint()..color = const Color(0xFFF3BDA5));
+    canvas.drawRRect(
+      back,
+      Paint()
+        ..color = const Color(0xFF9A604C)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.3,
+    );
+    canvas.restore();
+
+    canvas.save();
+    canvas.translate(48, 43);
+    canvas.rotate(-.075);
+    final card = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(-23, -32, 49, 64),
+      const Radius.circular(5),
+    );
+    canvas.drawShadow(Path()..addRRect(card), const Color(0x44304034), 4, true);
+    canvas.drawRRect(card, Paint()..color = const Color(0xFFFFFEF8));
+    canvas.drawRRect(
+      card,
+      Paint()
+        ..color = const Color(0xFF315747)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4,
+    );
+
+    final photo = RRect.fromRectAndRadius(
+      const Rect.fromLTWH(-18, -26, 39, 25),
+      const Radius.circular(3),
+    );
+    canvas.save();
+    canvas.clipRRect(photo);
+    canvas.drawRect(
+      photo.outerRect,
+      Paint()
+        ..shader = const LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [Color(0xFFB9D8DE), Color(0xFFE7D5A7)],
+        ).createShader(photo.outerRect),
+    );
+    canvas.drawCircle(
+      const Offset(11, -19),
+      4,
+      Paint()..color = const Color(0xFFFFD276),
+    );
+    final hill = Path()
+      ..moveTo(-19, -4)
+      ..quadraticBezierTo(-7, -20, 1, -8)
+      ..quadraticBezierTo(10, -19, 22, -5)
+      ..lineTo(22, 0)
+      ..lineTo(-19, 0)
+      ..close();
+    canvas.drawPath(hill, Paint()..color = const Color(0xFF668A69));
+    canvas.restore();
+
+    final ink = Paint()
+      ..color = const Color(0xFF426653)
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round;
+    canvas.drawLine(const Offset(-17, 7), const Offset(16, 7), ink);
+    canvas.drawLine(
+      const Offset(-17, 12),
+      const Offset(7, 12),
+      ink..color = const Color(0xFFB8C4B4),
+    );
+    canvas.drawCircle(
+      const Offset(-16, 23),
+      2.1,
+      Paint()..color = const Color(0xFF92B76E),
+    );
+    canvas.drawLine(
+      const Offset(-10, 23),
+      const Offset(15, 23),
+      ink..color = const Color(0xFFB8C4B4),
+    );
+    canvas.restore();
+
+    // Tiny leaf sprig and hand-drawn star give the postcard its own flourish.
+    final sprig = Paint()
+      ..color = const Color(0xFF416D49)
+      ..strokeWidth = 1.5
+      ..strokeCap = StrokeCap.round
+      ..style = PaintingStyle.stroke;
+    canvas.drawLine(const Offset(15, 67), const Offset(25, 50), sprig);
+    final leafPaint = Paint()..color = const Color(0xFF8CAF72);
+    canvas.drawOval(const Rect.fromLTWH(12, 55, 8, 4), leafPaint);
+    canvas.drawOval(const Rect.fromLTWH(20, 48, 8, 4), leafPaint);
+    final star = Path()
+      ..moveTo(91, 9)
+      ..lineTo(94, 17)
+      ..lineTo(102, 20)
+      ..lineTo(94, 23)
+      ..lineTo(91, 31)
+      ..lineTo(88, 23)
+      ..lineTo(80, 20)
+      ..lineTo(88, 17)
+      ..close();
+    canvas.drawPath(star, Paint()..color = const Color(0xFFF0B94D));
+    canvas.drawCircle(
+      const Offset(76, 58),
+      2.2,
+      Paint()..color = const Color(0xFFD9876C),
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _CommunityPostcardPainter oldDelegate) => false;
 }
 
 class _SpaceBlock {
