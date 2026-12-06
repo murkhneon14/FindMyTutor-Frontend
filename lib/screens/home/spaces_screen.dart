@@ -192,6 +192,39 @@ class _SpacesScreenState extends State<SpacesScreen>
     final prefs = await SharedPreferences.getInstance();
     final userName = prefs.getString('user_name');
     final userRole = prefs.getString('user_role');
+
+    // The backend copy is the source of truth for a signed-in profile. Read it
+    // before hydrating the editor; the cached copy remains available offline.
+    final token = prefs.getString('auth_token');
+    var seedBackendFromCache = false;
+    if (token != null && token.isNotEmpty) {
+      try {
+        final response = await http
+            .get(
+              Uri.parse(ApiConfig.spacesMe),
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer $token',
+              },
+            )
+            .timeout(const Duration(seconds: 5));
+        debugPrint('Spaces GET /me status: ${response.statusCode}');
+        if (response.statusCode == 200) {
+          final remote = _spaceFromResponse(response.body);
+          if (remote != null) {
+            await prefs.setString(_storageKey, jsonEncode(remote));
+          }
+        } else if (response.statusCode == 404 &&
+            prefs.containsKey(_storageKey)) {
+          // Older local drafts predate the backend endpoint. Seed the new
+          // endpoint once so edits made before this update are retained.
+          seedBackendFromCache = true;
+        }
+      } catch (error) {
+        debugPrint('Space backend load failed; using local draft: $error');
+      }
+    }
+
     try {
       final raw = prefs.getString(_storageKey);
       if (raw != null) {
@@ -275,6 +308,37 @@ class _SpacesScreenState extends State<SpacesScreen>
         ..addAll(_defaultBlocks(_role));
     }
     if (mounted) setState(() => _loading = false);
+    if (seedBackendFromCache) await _save();
+  }
+
+  Map<String, dynamic>? _spaceFromResponse(String body) {
+    try {
+      final decoded = jsonDecode(body);
+      if (decoded is! Map) return null;
+      dynamic candidate = decoded['space'] ?? decoded['data'] ?? decoded;
+      if (candidate is Map && candidate['space'] is Map) {
+        candidate = candidate['space'];
+      }
+      if (candidate is! Map) return null;
+
+      final space = Map<String, dynamic>.from(candidate);
+      const profileFields = {
+        'name',
+        'handle',
+        'intro',
+        'website',
+        'social',
+        'playlistUrl',
+        'font',
+        'template',
+        'profileCardStyle',
+        'blocks',
+      };
+      return space.keys.any(profileFields.contains) ? space : null;
+    } catch (error) {
+      debugPrint('Could not decode backend Space: $error');
+      return null;
+    }
   }
 
   static String _slug(String value) {
@@ -327,7 +391,7 @@ class _SpacesScreenState extends State<SpacesScreen>
     return block;
   }
 
-  void _addElementToLayer(_CanvasItem item, {bool place = true}) {
+  _SpaceBlock _addElementToLayer(_CanvasItem item, {bool place = true}) {
     final layer = _ensureElementsLayer();
     if (place) {
       final dimensions = _elementDimensions(item);
@@ -346,6 +410,7 @@ class _SpacesScreenState extends State<SpacesScreen>
     }
     layer.canvasItems.add(item);
     _refreshElementsSpace(layer);
+    return layer;
   }
 
   Size _elementDimensions(_CanvasItem item) => switch (item.type) {
@@ -437,7 +502,7 @@ class _SpacesScreenState extends State<SpacesScreen>
     final token = prefs.getString('auth_token');
     if (token != null && token.isNotEmpty) {
       try {
-        await http
+        final response = await http
             .put(
               Uri.parse(ApiConfig.spacesMe),
               headers: {
@@ -447,11 +512,112 @@ class _SpacesScreenState extends State<SpacesScreen>
               body: jsonEncode(payload),
             )
             .timeout(const Duration(seconds: 8));
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          debugPrint(
+            'Space backend sync failed (${response.statusCode}): '
+            '${response.body}',
+          );
+        }
       } catch (e) {
         debugPrint('Space backend sync failed: $e');
       }
     }
   }
+
+  Future<String> _uploadSpaceImage(String path) async {
+    final prefs = await SharedPreferences.getInstance();
+    final token = prefs.getString('auth_token');
+    if (token == null || token.isEmpty) {
+      throw StateError('Sign in to upload Space images.');
+    }
+
+    final file = File(path);
+    final bytes = await file.readAsBytes();
+    if (bytes.isEmpty) throw StateError('The selected image is empty.');
+    final fileName = path.split(Platform.pathSeparator).last;
+    final extension = fileName.split('.').last.toLowerCase();
+    final contentType = switch (extension) {
+      'jpg' || 'jpeg' => 'image/jpeg',
+      'webp' => 'image/webp',
+      'png' => 'image/png',
+      _ => throw StateError('Choose a JPEG, PNG, or WebP image.'),
+    };
+    final request = http.Request(
+      'POST',
+      Uri.parse(ApiConfig.spacesUploadImage),
+    );
+    request.headers['Authorization'] = 'Bearer $token';
+    request.headers['Content-Type'] = contentType;
+    request.headers['X-File-Name'] = fileName;
+    request.bodyBytes = bytes;
+
+    final streamed = await request.send().timeout(
+      const Duration(seconds: 45),
+    );
+    final response = await http.Response.fromStream(streamed);
+    Map<String, dynamic> data;
+    try {
+      data = jsonDecode(response.body) as Map<String, dynamic>;
+    } catch (_) {
+      throw Exception('Image upload failed (${response.statusCode}).');
+    }
+    final url = data['url']?.toString() ?? '';
+    if ((response.statusCode == 200 || response.statusCode == 201) &&
+        data['success'] == true &&
+        _isRemoteImage(url)) {
+      return url;
+    }
+    throw Exception(
+      data['message']?.toString() ??
+          'Image upload failed (${response.statusCode}).',
+    );
+  }
+
+  Future<void> _uploadAndPersistImage({
+    required String localPath,
+    required ValueChanged<String> onUploaded,
+    required VoidCallback onFailure,
+  }) async {
+    try {
+      final url = await _uploadSpaceImage(localPath);
+      if (!mounted) return;
+      setState(() => onUploaded(url));
+      await _save();
+      if (mounted) _showImageUploadMessage('Image uploaded.');
+    } catch (error) {
+      debugPrint('Space image upload failed: $error');
+      if (!mounted) return;
+      setState(onFailure);
+      _showImageUploadMessage(error.toString().replaceFirst('Exception: ', ''));
+    }
+  }
+
+  void _showImageUploadMessage(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  bool _isRemoteImage(String path) {
+    final uri = Uri.tryParse(path);
+    return uri != null &&
+        (uri.scheme == 'http' || uri.scheme == 'https') &&
+        uri.host.isNotEmpty;
+  }
+
+  bool _imageExists(String path) =>
+      path.isNotEmpty &&
+      (_isRemoteImage(path) || File(path).existsSync());
+
+  ImageProvider<Object> _imageProvider(String path) => _isRemoteImage(path)
+      ? NetworkImage(path)
+      : FileImage(File(path));
+
+  Widget _spaceImage(String path, {BoxFit fit = BoxFit.cover}) => Image(
+    image: _imageProvider(path),
+    fit: fit,
+    errorBuilder: (context, error, stack) => const SizedBox.shrink(),
+  );
 
   TextStyle _text({
     double size = 14,
@@ -483,6 +649,7 @@ class _SpacesScreenState extends State<SpacesScreen>
       maxWidth: 1800,
     );
     if (picked == null) return;
+    final previousPath = background ? _backgroundPath : _avatarPath;
     setState(() {
       if (background) {
         _backgroundPath = picked.path;
@@ -490,7 +657,23 @@ class _SpacesScreenState extends State<SpacesScreen>
         _avatarPath = picked.path;
       }
     });
-    await _save();
+    await _uploadAndPersistImage(
+      localPath: picked.path,
+      onUploaded: (url) {
+        if (background) {
+          _backgroundPath = url;
+        } else {
+          _avatarPath = url;
+        }
+      },
+      onFailure: () {
+        if (background) {
+          _backgroundPath = previousPath;
+        } else {
+          _avatarPath = previousPath;
+        }
+      },
+    );
   }
 
   Future<void> _pickBoardPhoto(int index) async {
@@ -500,8 +683,13 @@ class _SpacesScreenState extends State<SpacesScreen>
       maxWidth: 1400,
     );
     if (picked == null) return;
+    final previousPath = _boardPhotos[index];
     setState(() => _boardPhotos[index] = picked.path);
-    await _save();
+    await _uploadAndPersistImage(
+      localPath: picked.path,
+      onUploaded: (url) => _boardPhotos[index] = url,
+      onFailure: () => _boardPhotos[index] = previousPath,
+    );
   }
 
   Future<void> _editProfile() async {
@@ -527,30 +715,13 @@ class _SpacesScreenState extends State<SpacesScreen>
             _field(website, 'Website link'),
             _field(social, 'Social link'),
             const SizedBox(height: 16),
-            Row(
-              children: [
-                Expanded(
-                  child: _sheetButton(
-                    'Profile photo',
-                    Icons.camera_alt_outlined,
-                    () {
-                      Navigator.pop(context);
-                      _pickImage(background: false);
-                    },
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: _sheetButton(
-                    'Background image',
-                    Icons.wallpaper_outlined,
-                    () {
-                      Navigator.pop(context);
-                      _pickImage(background: true);
-                    },
-                  ),
-                ),
-              ],
+            _sheetButton(
+              'Profile photo',
+              Icons.camera_alt_outlined,
+              () {
+                Navigator.pop(context);
+                _pickImage(background: false);
+              },
             ),
             const SizedBox(height: 16),
             _applyButton('Save my space', () async {
@@ -1197,7 +1368,6 @@ class _SpacesScreenState extends State<SpacesScreen>
         bottom: false,
         child: Stack(
           children: [
-            Positioned.fill(child: _spacesBackdrop(lightWash: true)),
             Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1277,34 +1447,15 @@ class _SpacesScreenState extends State<SpacesScreen>
     );
   }
 
-  Widget _spacesBackdrop({bool lightWash = false}) {
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        ImageFiltered(
-          imageFilter: ui.ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-          child: Image.asset(_defaultBackgroundAsset, fit: BoxFit.cover),
-        ),
-        if (lightWash)
-          DecoratedBox(
-            decoration: BoxDecoration(
-              color: const Color(0xFFF4F3EF).withOpacity(.48),
-            ),
-          ),
-      ],
-    );
-  }
-
   Widget _portfolioBackdrop() {
-    final hasCustomBackground =
-        _backgroundPath.isNotEmpty && File(_backgroundPath).existsSync();
+    final hasCustomBackground = _imageExists(_backgroundPath);
     return ImageFiltered(
       imageFilter: ui.ImageFilter.blur(
         sigmaX: hasCustomBackground ? _backgroundBlur : 6,
         sigmaY: hasCustomBackground ? _backgroundBlur : 6,
       ),
       child: hasCustomBackground
-          ? Image.file(File(_backgroundPath), fit: BoxFit.cover)
+          ? _spaceImage(_backgroundPath)
           : Image.asset(_defaultBackgroundAsset, fit: BoxFit.cover),
     );
   }
@@ -1314,9 +1465,8 @@ class _SpacesScreenState extends State<SpacesScreen>
     final intro = _intro.trim().isEmpty
         ? 'welcome to my little corner ✿'
         : _intro.trim();
-    final hasAvatar = _avatarPath.isNotEmpty && File(_avatarPath).existsSync();
-    final hasBackground =
-        _backgroundPath.isNotEmpty && File(_backgroundPath).existsSync();
+    final hasAvatar = _imageExists(_avatarPath);
+    final hasBackground = _imageExists(_backgroundPath);
 
     return InkWell(
       onTap: () => setState(() {
@@ -1345,7 +1495,7 @@ class _SpacesScreenState extends State<SpacesScreen>
                 ],
                 image: hasAvatar
                     ? DecorationImage(
-                        image: FileImage(File(_avatarPath)),
+                        image: _imageProvider(_avatarPath),
                         fit: BoxFit.cover,
                       )
                     : null,
@@ -1389,10 +1539,7 @@ class _SpacesScreenState extends State<SpacesScreen>
                         imageFilter: ui.ImageFilter.blur(sigmaX: 8, sigmaY: 8),
                         child: Opacity(
                           opacity: .53,
-                          child: Image.file(
-                            File(_backgroundPath),
-                            fit: BoxFit.cover,
-                          ),
+                          child: _spaceImage(_backgroundPath),
                         ),
                       ),
                     DecoratedBox(
@@ -2011,9 +2158,9 @@ class _SpacesScreenState extends State<SpacesScreen>
                   borderRadius: BorderRadius.circular(38),
                   border: Border.all(color: Colors.white, width: 2),
                   image:
-                      _avatarPath.isNotEmpty && File(_avatarPath).existsSync()
+                      _imageExists(_avatarPath)
                       ? DecorationImage(
-                          image: FileImage(File(_avatarPath)),
+                          image: _imageProvider(_avatarPath),
                           fit: BoxFit.cover,
                           alignment: Alignment.center,
                         )
@@ -2027,7 +2174,7 @@ class _SpacesScreenState extends State<SpacesScreen>
                   ],
                 ),
                 clipBehavior: Clip.antiAlias,
-                child: _avatarPath.isNotEmpty && File(_avatarPath).existsSync()
+                child: _imageExists(_avatarPath)
                     ? const SizedBox.expand()
                     : const Center(
                         child: Text(
@@ -2974,17 +3121,16 @@ class _SpacesScreenState extends State<SpacesScreen>
                       color: _colors[0].withOpacity(.55),
                       borderRadius: BorderRadius.circular(10),
                       image:
-                          _avatarPath.isNotEmpty &&
-                              File(_avatarPath).existsSync()
+                          _imageExists(_avatarPath)
                           ? DecorationImage(
-                              image: FileImage(File(_avatarPath)),
+                              image: _imageProvider(_avatarPath),
                               fit: BoxFit.cover,
                               alignment: Alignment.center,
                             )
                           : null,
                     ),
                     child:
-                        _avatarPath.isNotEmpty && File(_avatarPath).existsSync()
+                        _imageExists(_avatarPath)
                         ? const SizedBox.expand()
                         : const Center(
                             child: Text(
@@ -3160,10 +3306,8 @@ class _SpacesScreenState extends State<SpacesScreen>
             color: _colors[index].withOpacity(.43),
             borderRadius: BorderRadius.circular(7),
           ),
-          child:
-              _boardPhotos[index].isNotEmpty &&
-                  File(_boardPhotos[index]).existsSync()
-              ? Image.file(File(_boardPhotos[index]), fit: BoxFit.cover)
+          child: _imageExists(_boardPhotos[index])
+              ? _spaceImage(_boardPhotos[index])
               : Center(
                   child: Icon(
                     _editing
@@ -3599,8 +3743,8 @@ class _SpacesScreenState extends State<SpacesScreen>
         imageFilter: ui.ImageFilter.blur(sigmaX: item.blur, sigmaY: item.blur),
         child: Transform.scale(
           scale: item.cropZoom,
-          child: Image.file(
-            File(item.imagePath),
+          child: Image(
+            image: _imageProvider(item.imagePath),
             width: 190,
             height: 150,
             fit: BoxFit.contain,
@@ -3907,11 +4051,21 @@ class _SpacesScreenState extends State<SpacesScreen>
     );
     if (picked == null) return;
     final item = _CanvasItem.photo(picked.path);
+    late final _SpaceBlock layer;
     setState(() {
-      _addElementToLayer(item);
+      layer = _addElementToLayer(item);
       _selectedCanvasItemId = item.id;
     });
-    await _save();
+    await _uploadAndPersistImage(
+      localPath: picked.path,
+      onUploaded: (url) => item.imagePath = url,
+      onFailure: () {
+        layer.canvasItems.remove(item);
+        _refreshElementsSpace(layer);
+        if (layer.canvasItems.isEmpty) _blocks.remove(layer);
+        _selectedCanvasItemId = null;
+      },
+    );
   }
 
   Future<void> _addCanvasText() async {

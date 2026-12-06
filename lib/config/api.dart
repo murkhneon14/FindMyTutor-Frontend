@@ -100,5 +100,6 @@ class ApiConfig {
 
   // Spaces endpoints
   static String get spacesMe => '$baseUrl/api/spaces/me';
+  static String get spacesUploadImage => '$baseUrl/api/spaces/upload-image';
   static String spaceByUserId(String userId) => '$baseUrl/api/spaces/$userId';
 }
