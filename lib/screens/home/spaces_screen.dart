@@ -11,6 +11,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../config/api.dart';
+import '../../services/boost_service.dart';
 import '../subscription/subscription_screen.dart';
 
 /// A personal, locally editable profile space. The visual language intentionally
@@ -410,29 +411,46 @@ class _SpacesScreenState extends State<SpacesScreen>
 
   Future<void> _save() async {
     final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(
-      _storageKey,
-      jsonEncode({
-        'name': _name,
-        'handle': _handle,
-        'intro': _intro,
-        'role': _role,
-        'website': _website,
-        'social': _social,
-        'playlistUrl': _playlistUrl,
-        'avatarPath': _avatarPath,
-        'backgroundPath': _backgroundPath,
-        'backgroundBlur': _backgroundBlur,
-        'font': _font,
-        'template': _template,
-        'profileCardStyle': _profileCardStyle,
-        'boardPhotos': _boardPhotos,
-        'palette': _palette,
-        'playerStyle': _playerStyle,
-        'animated': _animated,
-        'blocks': _blocks.map((e) => e.toJson()).toList(),
-      }),
-    );
+    final payload = {
+      'name': _name,
+      'handle': _handle,
+      'intro': _intro,
+      'role': _role,
+      'website': _website,
+      'social': _social,
+      'playlistUrl': _playlistUrl,
+      'avatarPath': _avatarPath,
+      'backgroundPath': _backgroundPath,
+      'backgroundBlur': _backgroundBlur,
+      'font': _font,
+      'template': _template,
+      'profileCardStyle': _profileCardStyle,
+      'boardPhotos': _boardPhotos,
+      'palette': _palette,
+      'playerStyle': _playerStyle,
+      'animated': _animated,
+      'blocks': _blocks.map((e) => e.toJson()).toList(),
+    };
+    await prefs.setString(_storageKey, jsonEncode(payload));
+
+    // Sync to backend if authenticated (best-effort)
+    final token = prefs.getString('auth_token');
+    if (token != null && token.isNotEmpty) {
+      try {
+        await http
+            .put(
+              Uri.parse(ApiConfig.spacesMe),
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer $token',
+              },
+              body: jsonEncode(payload),
+            )
+            .timeout(const Duration(seconds: 8));
+      } catch (e) {
+        debugPrint('Space backend sync failed: $e');
+      }
+    }
   }
 
   TextStyle _text({
@@ -2186,6 +2204,13 @@ class _SpacesScreenState extends State<SpacesScreen>
 
   Future<void> _showBoostPaywall() async {
     var selectedPlan = 0;
+    var processing = false;
+    final statusResult = await BoostService().getStatus();
+    final activeBoost = statusResult['success'] == true
+        ? statusResult['boost'] as Map<String, dynamic>?
+        : null;
+    if (!mounted) return;
+
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -2266,6 +2291,26 @@ class _SpacesScreenState extends State<SpacesScreen>
                   ],
                 ),
                 const SizedBox(height: 22),
+                if (activeBoost != null) ...[
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(14),
+                    margin: const EdgeInsets.only(bottom: 16),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE9F5DE),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: const Color(0xFF9AC98D)),
+                    ),
+                    child: Text(
+                      'Your profile is currently boosted (${activeBoost['radiusKm']} km radius) until ${activeBoost['expiresAt'].toString().split('T').first}.',
+                      style: const TextStyle(
+                        color: Color(0xFF214A27),
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                ],
                 _boostPlanCard(
                   selected: selectedPlan == 0,
                   title: '7 days',
@@ -2287,20 +2332,92 @@ class _SpacesScreenState extends State<SpacesScreen>
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton.icon(
-                    onPressed: () {
-                      Navigator.pop(sheetContext);
-                      ScaffoldMessenger.of(this.context).showSnackBar(
-                        const SnackBar(
-                          content: Text(
-                            'Boost checkout is not connected yet. No payment was taken and your profile has not been boosted.',
-                          ),
-                          duration: Duration(seconds: 4),
-                        ),
-                      );
-                    },
-                    icon: const Icon(Icons.lock_outline_rounded),
+                    onPressed: (processing || activeBoost != null)
+                        ? null
+                        : () async {
+                            setSheetState(() => processing = true);
+                            final plan = selectedPlan == 0 ? 'weekly' : 'monthly';
+                            final orderRes = await BoostService().createOrder(plan: plan);
+                            if (!mounted) return;
+                            if (orderRes['success'] != true) {
+                              setSheetState(() => processing = false);
+                              ScaffoldMessenger.of(this.context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    orderRes['error']?.toString() ??
+                                        'Could not start boost checkout',
+                                  ),
+                                ),
+                              );
+                              return;
+                            }
+
+                            final prefs = await SharedPreferences.getInstance();
+                            final email = prefs.getString('user_email') ?? '';
+                            final boostId = orderRes['boostId'].toString();
+                            final orderId = orderRes['orderId'].toString();
+                            final amount = orderRes['amount'] as int;
+                            final key = orderRes['key'].toString();
+
+                            BoostService().openCheckout(
+                              orderId: orderId,
+                              amount: amount,
+                              razorpayKey: key,
+                              description: selectedPlan == 0
+                                  ? '7-Day Profile Boost (5 km)'
+                                  : '30-Day Profile Boost (10 km)',
+                              userEmail: email,
+                              onSuccess: (res) async {
+                                final verified = await BoostService().verifyPayment(
+                                  boostId: boostId,
+                                  orderId: res.orderId ?? orderId,
+                                  paymentId: res.paymentId ?? '',
+                                  signature: res.signature ?? '',
+                                );
+                                if (!mounted) return;
+                                setSheetState(() => processing = false);
+                                if (Navigator.canPop(sheetContext)) {
+                                  Navigator.pop(sheetContext);
+                                }
+                                ScaffoldMessenger.of(this.context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      verified['success'] == true
+                                          ? (verified['message']?.toString() ??
+                                              'Profile boost activated!')
+                                          : (verified['error']?.toString() ??
+                                              'Payment verification failed'),
+                                    ),
+                                  ),
+                                );
+                              },
+                              onError: (err) {
+                                if (!mounted) return;
+                                setSheetState(() => processing = false);
+                                ScaffoldMessenger.of(this.context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      err.message ?? 'Payment cancelled or failed',
+                                    ),
+                                  ),
+                                );
+                              },
+                            );
+                          },
+                    icon: processing
+                        ? const SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Icon(Icons.rocket_launch_rounded),
                     label: Text(
-                      'Continue · ${selectedPlan == 0 ? '₹49 / 7 days' : '₹249 / 1 month'}',
+                      activeBoost != null
+                          ? 'Boost Active'
+                          : 'Continue · ${selectedPlan == 0 ? '₹49 / 7 days' : '₹249 / 1 month'}',
                     ),
                     style: FilledButton.styleFrom(
                       backgroundColor: const Color(0xFF203C32),

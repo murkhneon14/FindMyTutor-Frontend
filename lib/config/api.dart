@@ -93,4 +93,12 @@ class ApiConfig {
       '$baseUrl/api/teacher-verification/submit';
   static String teacherVerificationDownload(String documentType) =>
       '$baseUrl/api/teacher-verification/documents/$documentType/file';
+  // Boost Profile endpoints
+  static String get boostStatus => '$baseUrl/api/boost/status';
+  static String get boostCreateOrder => '$baseUrl/api/boost/create-order';
+  static String get boostVerify => '$baseUrl/api/boost/verify';
+
+  // Spaces endpoints
+  static String get spacesMe => '$baseUrl/api/spaces/me';
+  static String spaceByUserId(String userId) => '$baseUrl/api/spaces/$userId';
 }

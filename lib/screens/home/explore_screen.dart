@@ -3570,6 +3570,7 @@ class _ExploreScreenState extends State<ExploreScreen>
     final qualifications = teacher['qualifications']?.toString() ?? 'N/A';
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
     final isPremium = _isUserPremium(teacher);
+    final isBoosted = teacher['isBoosted'] == true;
 
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
@@ -3731,6 +3732,39 @@ class _ExploreScreenState extends State<ExploreScreen>
                                   fontSize: 10,
                                   fontWeight: FontWeight.w800,
                                   color: Colors.black87,
+                                  letterSpacing: 0.5,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                      if (isBoosted) ...[
+                        const SizedBox(height: 4),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFD93829),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.rocket_launch_rounded,
+                                color: Colors.white,
+                                size: 11,
+                              ),
+                              SizedBox(width: 4),
+                              Text(
+                                'BOOSTED',
+                                style: TextStyle(
+                                  color: Colors.white,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w800,
                                   letterSpacing: 0.5,
                                 ),
                               ),
