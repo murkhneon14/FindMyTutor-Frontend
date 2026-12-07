@@ -12,22 +12,28 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../config/api.dart';
 import '../../services/boost_service.dart';
+import '../../services/portfolio_pass_service.dart';
 import '../subscription/subscription_screen.dart';
 
 /// A personal, locally editable profile space. The visual language intentionally
 /// feels like a tiny nostalgic desktop rather than another profile form.
 class SpacesScreen extends StatefulWidget {
-  const SpacesScreen({super.key, this.onOpenMessages, this.onEditingChanged});
+  const SpacesScreen({
+    super.key,
+    this.onOpenMessages,
+    this.onEditingChanged,
+    this.publicSpace,
+  });
 
   final VoidCallback? onOpenMessages;
   final ValueChanged<bool>? onEditingChanged;
+  final Map<String, dynamic>? publicSpace;
 
   @override
   State<SpacesScreen> createState() => _SpacesScreenState();
 }
 
-class _SpacesScreenState extends State<SpacesScreen>
-    with SingleTickerProviderStateMixin {
+class _SpacesScreenState extends State<SpacesScreen> {
   static const _storageKey = 'personal_space_v1';
   static const _defaultBackgroundAsset =
       'assets/images/spaces_bliss_background.jpeg';
@@ -66,28 +72,36 @@ class _SpacesScreenState extends State<SpacesScreen>
   String _communityFilter = 'All';
   final List<Map<String, dynamic>> _communitySpaces = [];
   bool _animated = true;
-  bool _isPublished = false;
+  bool _isPublished = true;
   bool _savingPublication = false;
+  bool _portfolioPassActive = false;
+  bool _developerPassBypass = false;
+  PortfolioPassService? _portfolioPassServiceInstance;
+  PortfolioPassService get _portfolioPassService =>
+      _portfolioPassServiceInstance ??= PortfolioPassService();
   bool _loading = true;
-  late final AnimationController _sparkleController;
   final List<_SpaceBlock> _blocks = [];
 
   List<Color> get _colors => _palettes[_palette.clamp(0, _palettes.length - 1)];
+  bool get _isPublicSpaceView => widget.publicSpace != null;
+  bool get _hasPortfolioAccess => _portfolioPassActive || _developerPassBypass;
 
   @override
   void initState() {
     super.initState();
-    _sparkleController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1900),
-    )..repeat(reverse: true);
-    _loadSpace();
-    _loadCommunitySpaces();
+    if (_isPublicSpaceView) {
+      _hydratePublicSpace(widget.publicSpace!);
+      _loading = false;
+      _browseSpaces = false;
+    } else {
+      _loadSpace();
+      _loadCommunitySpaces();
+    }
   }
 
   @override
   void dispose() {
-    _sparkleController.dispose();
+    _portfolioPassServiceInstance?.dispose();
     super.dispose();
   }
 
@@ -142,7 +156,10 @@ class _SpacesScreenState extends State<SpacesScreen>
           .whereType<Map>()
           .map((entry) {
             final space = Map<String, dynamic>.from(entry);
-            final id = space['userId']?.toString();
+            final rawUserId = space['userId'];
+            final id = rawUserId is Map
+                ? (rawUserId['_id'] ?? rawUserId['id'])?.toString()
+                : rawUserId?.toString();
             if (id == null || id.isEmpty || id == currentUserId) return null;
             final roleRaw = (space['role'] ?? '').toString().toLowerCase();
             final role = roleRaw == 'teacher' ? 'Tutor' : 'Student';
@@ -264,6 +281,7 @@ class _SpacesScreenState extends State<SpacesScreen>
         if (response.statusCode == 200) {
           final remote = _spaceFromResponse(response.body);
           if (remote != null) {
+            _portfolioPassActive = _portfolioPassIsActive(remote);
             await prefs.setString(_storageKey, jsonEncode(remote));
           }
         } else if (response.statusCode == 404 &&
@@ -308,7 +326,7 @@ class _SpacesScreenState extends State<SpacesScreen>
         _palette = (saved['palette'] as num?)?.toInt() ?? 0;
         _playerStyle = (saved['playerStyle'] as num?)?.toInt() ?? 1;
         _animated = saved['animated'] as bool? ?? true;
-        _isPublished = saved['isPublished'] as bool? ?? false;
+        _isPublished = saved['isPublished'] as bool? ?? true;
         final savedBlocks = saved['blocks'] as List<dynamic>?;
         if (savedBlocks != null) {
           _blocks.clear();
@@ -360,8 +378,51 @@ class _SpacesScreenState extends State<SpacesScreen>
         ..clear()
         ..addAll(_defaultBlocks(_role));
     }
+    if (token != null && token.isNotEmpty) {
+      _developerPassBypass = await _isDeveloperAccount(token);
+    }
     if (mounted) setState(() => _loading = false);
     if (seedBackendFromCache) await _save();
+  }
+
+  Future<bool> _isDeveloperAccount(String token) async {
+    const developerPhones = {'7004584141', '9365548017'};
+    try {
+      final response = await http
+          .get(
+            Uri.parse(ApiConfig.me),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+          )
+          .timeout(const Duration(seconds: 8));
+      if (response.statusCode != 200) return false;
+      final decoded = jsonDecode(response.body);
+      final user = decoded is Map ? decoded['user'] : null;
+      final phone = user is Map ? user['phone']?.toString() ?? '' : '';
+      final digits = phone.replaceAll(RegExp(r'\D'), '');
+      return developerPhones.any(digits.endsWith);
+    } catch (error) {
+      debugPrint('Could not check developer Space access: $error');
+      return false;
+    }
+  }
+
+  bool _portfolioPassIsActive(Map<String, dynamic> profile) {
+    final pass = profile['portfolioPass'];
+    if (pass is Map) {
+      final status = pass['status']?.toString().toLowerCase();
+      if (pass['active'] == true ||
+          pass['isActive'] == true ||
+          status == 'active') {
+        return true;
+      }
+      final expiry = DateTime.tryParse(pass['expiresAt']?.toString() ?? '');
+      return expiry != null && expiry.isAfter(DateTime.now());
+    }
+    return profile['portfolioPassActive'] == true ||
+        profile['hasPortfolioPass'] == true;
   }
 
   Map<String, dynamic>? _spaceFromResponse(String body) {
@@ -392,6 +453,67 @@ class _SpacesScreenState extends State<SpacesScreen>
       debugPrint('Could not decode backend Space: $error');
       return null;
     }
+  }
+
+  String _publicImagePath(dynamic value) {
+    final path = value?.toString().trim() ?? '';
+    if (path.isEmpty || _isRemoteImage(path)) return path;
+    return Uri.parse(ApiConfig.baseUrl).resolve(path).toString();
+  }
+
+  void _hydratePublicSpace(Map<String, dynamic> space) {
+    _name = (space['name'] ?? space['displayName'] ?? 'Community member')
+        .toString();
+    _handle = (space['handle'] ?? '@${_slug(_name)}').toString();
+    _intro = (space['intro'] ?? space['spaceSubtitle'] ?? '').toString();
+    _role = (space['role'] ?? space['spaceRole'] ?? 'student').toString();
+    _website = (space['website'] ?? '').toString();
+    _social = (space['social'] ?? '').toString();
+    _playlistUrl = (space['playlistUrl'] ?? '').toString();
+    _avatarPath = _publicImagePath(space['avatarPath'] ?? space['spaceImage']);
+    _backgroundPath = _publicImagePath(space['backgroundPath']);
+    _backgroundBlur = (space['backgroundBlur'] as num?)?.toDouble() ?? 0;
+    _font = (space['font'] ?? _font).toString();
+    _template = (space['template'] ?? _template).toString();
+    _profileCardStyle = (space['profileCardStyle'] ?? _profileCardStyle)
+        .toString();
+    _palette = (space['palette'] as num?)?.toInt() ?? 0;
+    _playerStyle = (space['playerStyle'] as num?)?.toInt() ?? 1;
+    _animated = space['animated'] as bool? ?? false;
+    _isPublished = true;
+
+    final photos = space['boardPhotos'];
+    if (photos is List) {
+      for (var i = 0; i < math.min(photos.length, _boardPhotos.length); i++) {
+        _boardPhotos[i] = _publicImagePath(photos[i]);
+      }
+    }
+
+    final savedBlocks = space['blocks'];
+    if (savedBlocks is List) {
+      for (final value in savedBlocks.whereType<Map>()) {
+        final block = _SpaceBlock.fromJson(Map<String, dynamic>.from(value));
+        block.imagePath = _publicImagePath(block.imagePath);
+        for (final item in block.canvasItems) {
+          item.imagePath = _publicImagePath(item.imagePath);
+        }
+        if (block.kind == 'canvas' || block.kind == 'photos') {
+          if (block.imagePath.isNotEmpty && block.canvasItems.isEmpty) {
+            block.canvasItems.add(_CanvasItem.photo(block.imagePath));
+          }
+          block.kind = 'elements';
+          _refreshElementsSpace(block);
+        } else if (block.kind == 'element' || block.kind == 'elements') {
+          if (block.imagePath.isNotEmpty && block.canvasItems.isEmpty) {
+            block.canvasItems.add(_CanvasItem.photo(block.imagePath));
+          }
+          block.kind = 'elements';
+          _refreshElementsSpace(block);
+        }
+        _blocks.add(block);
+      }
+    }
+    _editing = false;
   }
 
   static String _slug(String value) {
@@ -513,6 +635,10 @@ class _SpacesScreenState extends State<SpacesScreen>
   }
 
   void _setEditing(bool value) {
+    if (value && !_hasPortfolioAccess) {
+      _showPortfolioCheckoutInfo();
+      return;
+    }
     if (_editing == value) return;
     setState(() => _editing = value);
     widget.onEditingChanged?.call(value);
@@ -1142,8 +1268,8 @@ class _SpacesScreenState extends State<SpacesScreen>
                   _savingPublication
                       ? 'Saving…'
                       : _isPublished
-                          ? 'Visible in Community Spaces'
-                          : 'Private (only visible to you)',
+                      ? 'Visible in Community Spaces'
+                      : 'Private (only visible to you)',
                   style: const TextStyle(color: Colors.white60, fontSize: 12),
                 ),
                 value: _isPublished,
@@ -1433,13 +1559,15 @@ class _SpacesScreenState extends State<SpacesScreen>
                       ),
                     ),
                   ),
-                Expanded(child: _spaceDocument(size, showActions: true)),
+                Expanded(
+                  child: _spaceDocument(size, showActions: !_isPublicSpaceView),
+                ),
               ],
             ),
           ),
         ],
       ),
-      floatingActionButton: _editing
+      floatingActionButton: _editing && !_isPublicSpaceView
           ? FloatingActionButton.extended(
               onPressed: _addBlock,
               backgroundColor: const Color(0xFF8FF04B),
@@ -1560,7 +1688,7 @@ class _SpacesScreenState extends State<SpacesScreen>
                       physics: const AlwaysScrollableScrollPhysics(
                         parent: BouncingScrollPhysics(),
                       ),
-                      padding: const EdgeInsets.fromLTRB(12, 3, 12, 190),
+                      padding: const EdgeInsets.fromLTRB(12, 3, 12, 24),
                       children: [
                         _myPortfolioCard(),
                         if (_loadingCommunitySpaces)
@@ -1598,12 +1726,6 @@ class _SpacesScreenState extends State<SpacesScreen>
                 ),
               ],
             ),
-            Positioned(
-              left: 13,
-              right: 13,
-              bottom: 10,
-              child: _spaceCreationOverlay(),
-            ),
           ],
         ),
       ),
@@ -1632,10 +1754,7 @@ class _SpacesScreenState extends State<SpacesScreen>
     final hasBackground = _imageExists(_backgroundPath);
 
     return InkWell(
-      onTap: () => setState(() {
-        _browseSpaces = false;
-        _editing = false;
-      }),
+      onTap: _openOwnPortfolio,
       borderRadius: BorderRadius.circular(27),
       child: SizedBox(
         height: 124,
@@ -1779,6 +1898,17 @@ class _SpacesScreenState extends State<SpacesScreen>
     );
   }
 
+  void _openOwnPortfolio() {
+    if (!_hasPortfolioAccess) {
+      _showPortfolioCheckoutInfo();
+      return;
+    }
+    setState(() {
+      _browseSpaces = false;
+      _editing = false;
+    });
+  }
+
   Widget _communitySpacesErrorState() => Center(
     child: Padding(
       padding: const EdgeInsets.fromLTRB(22, 28, 22, 34),
@@ -1818,7 +1948,7 @@ class _SpacesScreenState extends State<SpacesScreen>
 
   Widget _communityEmptyState() => Center(
     child: Padding(
-      padding: const EdgeInsets.fromLTRB(34, 20, 34, 175),
+      padding: const EdgeInsets.fromLTRB(34, 20, 34, 30),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -1855,155 +1985,163 @@ class _SpacesScreenState extends State<SpacesScreen>
     final subtitle = space['spaceSubtitle']?.toString() ?? 'A little about me';
     final image = _communityImageUrl(space['spaceImage']?.toString() ?? '');
     final palette = _palettes[(index + 1) % _palettes.length];
-    return InkWell(
-      onTap: () => _showCommunitySpace(space),
-      borderRadius: BorderRadius.circular(28),
-      child: SizedBox(
-        height: 112,
-        child: Row(
-          children: [
-            Container(
-              width: 61,
-              height: 61,
-              margin: const EdgeInsets.only(right: 12),
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: palette[0],
-                border: Border.all(color: Colors.white, width: 2),
-                boxShadow: const [
-                  BoxShadow(
-                    color: Colors.black12,
-                    blurRadius: 8,
-                    offset: Offset(0, 3),
-                  ),
-                ],
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: image.isEmpty
-                  ? Center(
-                      child: Text(
-                        name.isEmpty
-                            ? '✦'
-                            : name.characters.first.toUpperCase(),
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w900,
-                          fontSize: 21,
-                          color: Color(0xFF22372D),
-                        ),
-                      ),
-                    )
-                  : Image.network(
-                      image,
-                      fit: BoxFit.cover,
-                      errorBuilder: (context, error, stackTrace) => Center(
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: InkWell(
+        onTap: () => _showCommunitySpace(space),
+        borderRadius: BorderRadius.circular(28),
+        child: SizedBox(
+          height: 112,
+          child: Row(
+            children: [
+              Container(
+                width: 61,
+                height: 61,
+                margin: const EdgeInsets.only(right: 12),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: palette[0],
+                  border: Border.all(color: Colors.white, width: 2),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Colors.black12,
+                      blurRadius: 8,
+                      offset: Offset(0, 3),
+                    ),
+                  ],
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: image.isEmpty
+                    ? Center(
                         child: Text(
                           name.isEmpty
                               ? '✦'
-                              : name.substring(0, 1).toUpperCase(),
+                              : name.characters.first.toUpperCase(),
                           style: const TextStyle(
                             fontWeight: FontWeight.w900,
                             fontSize: 21,
                             color: Color(0xFF22372D),
                           ),
                         ),
-                      ),
-                    ),
-            ),
-            Expanded(
-              child: Container(
-                clipBehavior: Clip.antiAlias,
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [palette[0], palette[1], palette[2]],
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                  ),
-                  borderRadius: BorderRadius.circular(27),
-                ),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    if (image.isNotEmpty)
-                      ImageFiltered(
-                        imageFilter: ui.ImageFilter.blur(sigmaX: 6, sigmaY: 6),
-                        child: Opacity(
-                          opacity: .48,
-                          child: Image.network(
-                            image,
-                            fit: BoxFit.cover,
-                            errorBuilder: (_, _, _) => const SizedBox.shrink(),
-                          ),
-                        ),
-                      ),
-                    DecoratedBox(
-                      decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          colors: [
-                            Colors.black.withOpacity(.08),
-                            Colors.black.withOpacity(.58),
-                          ],
-                          begin: Alignment.topCenter,
-                          end: Alignment.bottomCenter,
-                        ),
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(17, 14, 46, 13),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                      )
+                    : Image.network(
+                        image,
+                        fit: BoxFit.cover,
+                        errorBuilder: (context, error, stackTrace) => Center(
+                          child: Text(
+                            name.isEmpty
+                                ? '✦'
+                                : name.substring(0, 1).toUpperCase(),
                             style: const TextStyle(
-                              color: Colors.white,
                               fontWeight: FontWeight.w900,
-                              fontSize: 20,
+                              fontSize: 21,
+                              color: Color(0xFF22372D),
                             ),
                           ),
-                          const SizedBox(height: 4),
-                          Text(
-                            subtitle,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 13,
-                              height: 1.2,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Positioned(
-                      right: 9,
-                      top: 9,
-                      child: Icon(
-                        Icons.arrow_outward_rounded,
-                        color: Colors.white.withOpacity(.92),
-                        size: 20,
-                      ),
-                    ),
-                    Positioned(
-                      right: 14,
-                      bottom: 11,
-                      child: Text(
-                        space['spaceRole']?.toString().toUpperCase() ?? 'SPACE',
-                        style: TextStyle(
-                          color: Colors.white.withOpacity(.76),
-                          fontSize: 8,
-                          letterSpacing: 1.1,
-                          fontWeight: FontWeight.w800,
                         ),
                       ),
+              ),
+              Expanded(
+                child: Container(
+                  clipBehavior: Clip.antiAlias,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [palette[0], palette[1], palette[2]],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
                     ),
-                  ],
+                    borderRadius: BorderRadius.circular(27),
+                  ),
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      if (image.isNotEmpty)
+                        ImageFiltered(
+                          imageFilter: ui.ImageFilter.blur(
+                            sigmaX: 6,
+                            sigmaY: 6,
+                          ),
+                          child: Opacity(
+                            opacity: .48,
+                            child: Image.network(
+                              image,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, _, _) =>
+                                  const SizedBox.shrink(),
+                            ),
+                          ),
+                        ),
+                      DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [
+                              Colors.black.withOpacity(.08),
+                              Colors.black.withOpacity(.58),
+                            ],
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                          ),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(17, 14, 46, 13),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w900,
+                                fontSize: 20,
+                              ),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              subtitle,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 13,
+                                height: 1.2,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Positioned(
+                        right: 9,
+                        top: 9,
+                        child: Icon(
+                          Icons.arrow_outward_rounded,
+                          color: Colors.white.withOpacity(.92),
+                          size: 20,
+                        ),
+                      ),
+                      Positioned(
+                        right: 14,
+                        bottom: 11,
+                        child: Text(
+                          space['spaceRole']?.toString().toUpperCase() ??
+                              'SPACE',
+                          style: TextStyle(
+                            color: Colors.white.withOpacity(.76),
+                            fontSize: 8,
+                            letterSpacing: 1.1,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -2016,41 +2154,79 @@ class _SpacesScreenState extends State<SpacesScreen>
     return '${ApiConfig.baseUrl}/${value.replaceFirst(RegExp(r'^/+'), '')}';
   }
 
-  Widget _spaceCreationOverlay() => Container(
-    padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-    decoration: BoxDecoration(
-      color: const Color(0xFFFFFEFA),
-      borderRadius: BorderRadius.circular(25),
-      boxShadow: const [
-        BoxShadow(color: Colors.black26, blurRadius: 20, offset: Offset(0, 7)),
-      ],
-      border: Border.all(color: const Color(0xFFE8E8DF)),
-    ),
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
+  Future<void> _showPortfolioCheckoutInfo() async {
+    var processing = false;
+    String? error;
+    final purchased = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFFFFFEFA),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
+      ),
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (sheetContext, setSheetState) {
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(24, 14, 24, 26),
               child: Column(
+                mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text(
-                    'Make this space yours',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w900,
-                      color: Color(0xFF1D3028),
+                  Center(
+                    child: Container(
+                      width: 42,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.black26,
+                        borderRadius: BorderRadius.circular(9),
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 4),
-                  const Text(
-                    'Unlock the full portfolio editor',
-                    style: TextStyle(fontSize: 12, color: Color(0xFF7C847E)),
+                  const SizedBox(height: 22),
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Make this Space yours',
+                          style: TextStyle(
+                            fontSize: 23,
+                            fontWeight: FontWeight.w900,
+                            color: Color(0xFF1D3028),
+                          ),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 7,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE9F5DE),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: const Text(
+                          'PORTFOLIO PASS',
+                          style: TextStyle(
+                            color: Color(0xFF3F7440),
+                            fontSize: 8,
+                            letterSpacing: .8,
+                            fontWeight: FontWeight.w900,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                  const SizedBox(height: 10),
+                  const SizedBox(height: 7),
+                  const Text(
+                    'Unlock your full portfolio editor and publish your own Space.',
+                    style: TextStyle(
+                      fontSize: 14,
+                      height: 1.45,
+                      color: Color(0xFF69756E),
+                    ),
+                  ),
+                  const SizedBox(height: 17),
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.baseline,
                     textBaseline: TextBaseline.alphabetic,
@@ -2058,217 +2234,233 @@ class _SpacesScreenState extends State<SpacesScreen>
                       Text(
                         '₹149',
                         style: GoogleFonts.fredoka(
-                          fontSize: 24,
+                          fontSize: 30,
                           fontWeight: FontWeight.w700,
                           color: const Color(0xFF1D3028),
                         ),
                       ),
-                      const SizedBox(width: 4),
-                      Text(
+                      const SizedBox(width: 5),
+                      const Text(
                         '/ month',
                         style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: Colors.black.withOpacity(.54),
+                          fontSize: 14,
+                          color: Color(0xFF69756E),
                         ),
                       ),
                     ],
                   ),
-                ],
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-              decoration: BoxDecoration(
-                color: const Color(0xFFE9F5DE),
-                borderRadius: BorderRadius.circular(20),
-              ),
-              child: const Text(
-                'PORTFOLIO PASS',
-                style: TextStyle(
-                  color: Color(0xFF3F7440),
-                  fontSize: 8,
-                  letterSpacing: .8,
-                  fontWeight: FontWeight.w900,
-                ),
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 12),
-        SizedBox(
-          width: double.infinity,
-          child: FilledButton.icon(
-            onPressed: _showPortfolioCheckoutInfo,
-            icon: const Icon(Icons.lock_open_rounded, size: 19),
-            label: Text(
-              'Make yours now · ₹149/month',
-              maxLines: 1,
-              style: GoogleFonts.fredoka(fontWeight: FontWeight.w600),
-            ),
-            style: FilledButton.styleFrom(
-              backgroundColor: const Color(0xFF8FF04B),
-              foregroundColor: const Color(0xFF17321A),
-              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 14),
-              textStyle: const TextStyle(
-                fontWeight: FontWeight.w800,
-                fontSize: 15,
-              ),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(17),
-              ),
-            ),
-          ),
-        ),
-      ],
-    ),
-  );
-
-  Future<void> _showPortfolioCheckoutInfo() async {
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: const Color(0xFFFFFEFA),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
-      ),
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 22, 24, 28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 42,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: Colors.black26,
-                    borderRadius: BorderRadius.circular(9),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 22),
-              const Text(
-                'Your own little corner',
-                style: TextStyle(
-                  fontSize: 23,
-                  fontWeight: FontWeight.w900,
-                  color: Color(0xFF1D3028),
-                ),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'Portfolio membership is planned at ₹149/month. Checkout will be connected before editing is unlocked.',
-                style: TextStyle(
-                  fontSize: 14,
-                  height: 1.45,
-                  color: Color(0xFF69756E),
-                ),
-              ),
-              const SizedBox(height: 20),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: () => Navigator.pop(sheetContext),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF18382F),
-                    padding: const EdgeInsets.symmetric(vertical: 14),
-                  ),
-                  child: const Text('Got it'),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Future<void> _showCommunitySpace(Map<String, dynamic> space) async {
-    final image = _communityImageUrl(space['spaceImage']?.toString() ?? '');
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFFFFFEFA),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
-      ),
-      builder: (sheetContext) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(22, 18, 22, 28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Center(
-                child: Container(
-                  width: 42,
-                  height: 4,
-                  decoration: BoxDecoration(
-                    color: Colors.black26,
-                    borderRadius: BorderRadius.circular(9),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 22),
-              Row(
-                children: [
-                  CircleAvatar(
-                    radius: 31,
-                    backgroundColor: const Color(0xFFE4EEDB),
-                    backgroundImage: image.isEmpty ? null : NetworkImage(image),
-                    child: image.isEmpty
-                        ? const Icon(
-                            Icons.person_rounded,
-                            color: Color(0xFF42614B),
-                          )
-                        : null,
-                  ),
-                  const SizedBox(width: 13),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          space['displayName']?.toString() ?? 'Learner',
-                          style: const TextStyle(
-                            fontSize: 22,
-                            fontWeight: FontWeight.w900,
-                            color: Color(0xFF1D3028),
-                          ),
+                  if (error != null) ...[
+                    const SizedBox(height: 12),
+                    Text(
+                      error!,
+                      style: const TextStyle(
+                        color: Color(0xFFB13D34),
+                        fontSize: 13,
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 18),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: processing
+                          ? null
+                          : () => _startPortfolioPassCheckout(
+                              sheetContext,
+                              setSheetState,
+                              (value) => processing = value,
+                              (value) => error = value,
+                            ),
+                      icon: processing
+                          ? const SizedBox(
+                              height: 18,
+                              width: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.lock_open_rounded, size: 19),
+                      label: Text(
+                        processing
+                            ? 'Confirming payment…'
+                            : 'Continue · ₹149/month',
+                      ),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF8FF04B),
+                        foregroundColor: const Color(0xFF17321A),
+                        padding: const EdgeInsets.symmetric(vertical: 15),
+                        textStyle: GoogleFonts.fredoka(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
                         ),
-                        Text(
-                          space['spaceRole']?.toString() ?? 'Community member',
-                          style: const TextStyle(color: Color(0xFF748078)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(17),
                         ),
-                      ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 9),
+                  const Center(
+                    child: Text(
+                      'Editing unlocks only after secure payment confirmation.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Color(0xFF818780), fontSize: 11),
                     ),
                   ),
                 ],
               ),
-              const SizedBox(height: 17),
-              Text(
-                space['spaceSubtitle']?.toString() ?? 'A little about me',
-                style: const TextStyle(
-                  fontSize: 15,
-                  height: 1.4,
-                  color: Color(0xFF47534D),
-                ),
-              ),
-              const SizedBox(height: 18),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton(
-                  onPressed: () => Navigator.pop(sheetContext),
-                  child: const Text('Close'),
-                ),
-              ),
-            ],
-          ),
-        ),
+            ),
+          );
+        },
       ),
     );
+    if (purchased == true && mounted) {
+      setState(() {
+        _portfolioPassActive = true;
+        _browseSpaces = false;
+        _editing = false;
+      });
+    }
+  }
+
+  Future<void> _startPortfolioPassCheckout(
+    BuildContext sheetContext,
+    StateSetter setSheetState,
+    ValueChanged<bool> setProcessing,
+    ValueChanged<String?> setError,
+  ) async {
+    setSheetState(() {
+      setProcessing(true);
+      setError(null);
+    });
+    final order = await _portfolioPassService.createOrder();
+    if (!mounted || !sheetContext.mounted) return;
+    if (order['success'] != true) {
+      setSheetState(() {
+        setProcessing(false);
+        setError(order['error']?.toString() ?? 'Could not start checkout.');
+      });
+      return;
+    }
+
+    final rawAmount = int.tryParse(order['amount']?.toString() ?? '') ?? 0;
+    final amount = rawAmount == 149 ? 14900 : rawAmount;
+    if (amount != 14900) {
+      setSheetState(() {
+        setProcessing(false);
+        setError(
+          'The Portfolio Pass price could not be verified. Please try later.',
+        );
+      });
+      return;
+    }
+    final orderId = order['orderId']?.toString() ?? '';
+    final key = (order['key'] ?? order['razorpayKey'])?.toString() ?? '';
+    if (orderId.isEmpty || key.isEmpty) {
+      setSheetState(() {
+        setProcessing(false);
+        setError('The payment service returned an incomplete order.');
+      });
+      return;
+    }
+
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted || !sheetContext.mounted) return;
+    try {
+      _portfolioPassService.openCheckout(
+        orderId: orderId,
+        amount: amount,
+        razorpayKey: key,
+        userName: prefs.getString('user_name') ?? _name,
+        userEmail: prefs.getString('user_email') ?? '',
+        onSuccess: (payment) async {
+          if (!mounted || !sheetContext.mounted) return;
+          setSheetState(() {
+            setProcessing(true);
+            setError(null);
+          });
+          final verified = await _portfolioPassService.verifyPayment(
+            orderId: payment.orderId ?? orderId,
+            paymentId: payment.paymentId ?? '',
+            signature: payment.signature ?? '',
+          );
+          if (!mounted || !sheetContext.mounted) return;
+          if (verified['success'] == true) {
+            Navigator.of(sheetContext).pop(true);
+          } else {
+            setSheetState(() {
+              setProcessing(false);
+              setError(
+                verified['error']?.toString() ??
+                    'Payment verification failed. Editing remains locked.',
+              );
+            });
+          }
+        },
+        onError: (paymentError) {
+          if (!mounted || !sheetContext.mounted) return;
+          setSheetState(() {
+            setProcessing(false);
+            setError(
+              paymentError.message ?? 'Payment cancelled or unsuccessful.',
+            );
+          });
+        },
+      );
+    } catch (error) {
+      if (!mounted || !sheetContext.mounted) return;
+      setSheetState(() {
+        setProcessing(false);
+        setError('Could not open secure checkout: $error');
+      });
+    }
+  }
+
+  Future<void> _showCommunitySpace(Map<String, dynamic> space) async {
+    try {
+      final rawId = space['userId'] ?? space['_id'] ?? space['id'];
+      final id = rawId is Map
+          ? (rawId['_id'] ?? rawId['id'] ?? '').toString()
+          : rawId?.toString() ?? '';
+      Map<String, dynamic> profile = Map<String, dynamic>.from(space);
+      if (id.isNotEmpty) {
+        final prefs = await SharedPreferences.getInstance();
+        final token = prefs.getString('auth_token');
+        final response = await http
+            .get(
+              Uri.parse(ApiConfig.spaceByUserId(id)),
+              headers: {
+                'Content-Type': 'application/json',
+                if (token != null && token.isNotEmpty)
+                  'Authorization': 'Bearer $token',
+              },
+            )
+            .timeout(const Duration(seconds: 12));
+        if (response.statusCode == 200) {
+          final fullSpace = _spaceFromResponse(response.body);
+          if (fullSpace != null) profile = {...profile, ...fullSpace};
+        }
+      }
+
+      if (!profile.containsKey('blocks')) {
+        _showImageUploadMessage(
+          'This Space’s full portfolio is not available yet.',
+        );
+        return;
+      }
+      if (!mounted) return;
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => SpacesScreen(publicSpace: profile),
+        ),
+      );
+    } catch (error) {
+      debugPrint('Could not open community Space: $error');
+      if (mounted) {
+        _showImageUploadMessage('Could not load this Space. Please try again.');
+      }
+    }
   }
 
   Widget _topBar() => Padding(
@@ -2276,6 +2468,10 @@ class _SpacesScreenState extends State<SpacesScreen>
     child: Row(
       children: [
         _glassIcon(Icons.arrow_back_ios_new_rounded, () {
+          if (_isPublicSpaceView) {
+            Navigator.of(context).pop();
+            return;
+          }
           setState(() {
             _browseSpaces = true;
             _editing = false;
@@ -2296,7 +2492,7 @@ class _SpacesScreenState extends State<SpacesScreen>
             ),
             const SizedBox(height: 4),
             Text(
-              'YOUR SPACE',
+              _isPublicSpaceView ? 'COMMUNITY SPACE' : 'YOUR SPACE',
               style: _text(
                 size: 10,
                 weight: FontWeight.w800,
@@ -2306,11 +2502,18 @@ class _SpacesScreenState extends State<SpacesScreen>
           ],
         ),
         const Spacer(),
-        _glassIcon(
-          _editing ? Icons.more_horiz_rounded : Icons.lock_outline_rounded,
-          _editing ? _openDesign : _showPortfolioCheckoutInfo,
-          size: 42,
-        ),
+        if (_isPublicSpaceView)
+          const SizedBox(width: 42)
+        else
+          _glassIcon(
+            _editing || _hasPortfolioAccess
+                ? Icons.more_horiz_rounded
+                : Icons.lock_outline_rounded,
+            _editing || _hasPortfolioAccess
+                ? _openDesign
+                : _showPortfolioCheckoutInfo,
+            size: 42,
+          ),
       ],
     ),
   );
@@ -2344,6 +2547,8 @@ class _SpacesScreenState extends State<SpacesScreen>
             child: GestureDetector(
               onTap: _editing
                   ? () => _pickImage(background: false)
+                  : _isPublicSpaceView
+                  ? null
                   : _requestProfileEdit,
               child: Container(
                 width: 118,
@@ -2416,14 +2621,17 @@ class _SpacesScreenState extends State<SpacesScreen>
             left: 0,
             right: 0,
             top: 166,
-            child: Text(
-              _intro,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: _text(
-                size: 22,
-                weight: FontWeight.w700,
-                color: Colors.white,
+            child: GestureDetector(
+              onTap: _isPublicSpaceView ? null : _editProfile,
+              child: Text(
+                _intro,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: _text(
+                  size: 22,
+                  weight: FontWeight.w700,
+                  color: Colors.white,
+                ),
               ),
             ),
           ),
@@ -2437,47 +2645,31 @@ class _SpacesScreenState extends State<SpacesScreen>
               children: [
                 if (_website.isNotEmpty)
                   _linkPill(Icons.link, 'My website', _website),
-                _boostPill(),
+                if (_website.isEmpty && _editing && !_isPublicSpaceView)
+                  _linkPill(
+                    Icons.add_link_rounded,
+                    'Add website',
+                    '',
+                    onTap: _editProfile,
+                  ),
+                if (!_isPublicSpaceView) _boostPill(),
                 if (_social.isNotEmpty)
                   _linkPill(Icons.camera_alt_outlined, 'Socials', _social),
-                if (_website.isEmpty && _social.isEmpty)
-                  _linkPill(
-                    Icons.auto_awesome,
-                    _role == 'teacher'
-                        ? 'teacher · creator'
-                        : 'student · dreamer',
-                    '',
-                  ),
               ],
             ),
           ),
-          if (_animated) Positioned(top: 0, left: 42, child: _sparkle('✦', 24)),
-          if (_animated)
-            Positioned(bottom: 18, right: 14, child: _sparkle('✧', 31)),
         ],
       ),
     ),
   );
 
-  Widget _sparkle(String symbol, double size) => IgnorePointer(
-    child: AnimatedBuilder(
-      animation: _sparkleController,
-      builder: (context, child) => Opacity(
-        opacity: .58 + (_sparkleController.value * .42),
-        child: Transform.scale(
-          scale: .88 + (_sparkleController.value * .18),
-          child: child,
-        ),
-      ),
-      child: Text(
-        symbol,
-        style: TextStyle(fontSize: size, color: Colors.white.withOpacity(.82)),
-      ),
-    ),
-  );
-
-  Widget _linkPill(IconData icon, String label, String url) => InkWell(
-    onTap: url.isEmpty ? null : () => _launchLink(url),
+  Widget _linkPill(
+    IconData icon,
+    String label,
+    String url, {
+    VoidCallback? onTap,
+  }) => InkWell(
+    onTap: onTap ?? (url.isEmpty ? null : () => _launchLink(url)),
     borderRadius: BorderRadius.circular(30),
     child: Container(
       padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 8),
@@ -2909,6 +3101,10 @@ class _SpacesScreenState extends State<SpacesScreen>
             _editing ? Icons.check_rounded : Icons.edit_outlined,
             false,
             () async {
+              if (!_editing && !_hasPortfolioAccess) {
+                await _showPortfolioCheckoutInfo();
+                return;
+              }
               _setEditing(!_editing);
               await _save();
             },
@@ -4711,24 +4907,30 @@ class _SpacesScreenState extends State<SpacesScreen>
         _guestLine('✿', _name, block.body),
         const SizedBox(height: 12),
         _guestLine('☁', 'a friend', 'your space feels like you ♡'),
-        const SizedBox(height: 14),
-        InkWell(
-          onTap: () => _leaveNote(block),
-          child: Row(
-            children: [
-              const Icon(Icons.edit_outlined, color: Colors.white70, size: 18),
-              const SizedBox(width: 8),
-              Text(
-                'Leave a little note',
-                style: _text(
-                  size: 14,
-                  weight: FontWeight.w700,
+        if (!_isPublicSpaceView) ...[
+          const SizedBox(height: 14),
+          InkWell(
+            onTap: () => _leaveNote(block),
+            child: Row(
+              children: [
+                const Icon(
+                  Icons.edit_outlined,
                   color: Colors.white70,
+                  size: 18,
                 ),
-              ),
-            ],
+                const SizedBox(width: 8),
+                Text(
+                  'Leave a little note',
+                  style: _text(
+                    size: 14,
+                    weight: FontWeight.w700,
+                    color: Colors.white70,
+                  ),
+                ),
+              ],
+            ),
           ),
-        ),
+        ],
       ],
     ),
   );
@@ -4844,7 +5046,7 @@ class _SpacesScreenState extends State<SpacesScreen>
     padding: const EdgeInsets.fromLTRB(24, 4, 24, 12),
     child: Center(
       child: Text(
-        'thanks for stopping by ✿',
+        'thanks for visiting',
         style: _text(
           size: 15,
           weight: FontWeight.w800,

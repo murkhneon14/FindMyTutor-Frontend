@@ -103,24 +103,8 @@ class _LoginScreenState extends State<LoginScreen> {
     setState(() => _isLoading = true);
 
     final phone = _phoneController.text.trim();
-    final normalizedPhone = phone.startsWith('+') ? phone : '+91$phone';
-
-    // Check if phone exists in our system
-    final checkResult = await _authService.checkPhoneExists(normalizedPhone);
-    
-    if (checkResult['exists'] != true) {
-      setState(() => _isLoading = false);
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Phone number not registered. Please sign up first.'),
-          ),
-        );
-      }
-      return;
-    }
-
-    // Send OTP via backend (Message Central)
+    // Let OTP verification make the final account check. The phone lookup can
+    // return false for existing accounts, so it must not block login here.
     final result = await _authService.sendOTP(phoneNumber: phone);
 
     setState(() => _isLoading = false);
@@ -209,6 +193,15 @@ class _LoginScreenState extends State<LoginScreen> {
 
     if (!mounted) return;
     setState(() => _isLoading = false);
+
+    if (result['requiresProfile'] == true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('This number has no login profile yet. Please sign up first.'),
+        ),
+      );
+      return;
+    }
 
     if (result['success'] == true) {
       ScaffoldMessenger.of(context).showSnackBar(

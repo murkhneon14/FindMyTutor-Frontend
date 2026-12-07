@@ -15,12 +15,13 @@ class ApiConfig {
   static String get verifyOtp => '$baseUrl/api/auth/verify-otp';
 
   /// Complete registration for new users after OTP verification
-  static String get completeRegistration => '$baseUrl/api/auth/complete-registration';
+  static String get completeRegistration =>
+      '$baseUrl/api/auth/complete-registration';
 
   /// Check if phone number is already registered
   static String get checkPhone => '$baseUrl/api/auth/check-phone';
 
-  /// Update user profile (name)    
+  /// Update user profile (name)
   static String get updateProfile => '$baseUrl/api/auth/update-profile';
 
   /// Update user email (optional)
@@ -54,9 +55,12 @@ class ApiConfig {
       '$baseUrl/api/auth/teacher-profile/$id';
   static String studentProfileById(String id) =>
       '$baseUrl/api/auth/student-profile/$id';
-  static String get updateLocation => '$baseUrl/api/auth/update-location'; // legacy
-  static String get updateTeacherLocation => '$baseUrl/api/auth/update-teacher-location';
-  static String get updateStudentLocation => '$baseUrl/api/auth/update-student-location';
+  static String get updateLocation =>
+      '$baseUrl/api/auth/update-location'; // legacy
+  static String get updateTeacherLocation =>
+      '$baseUrl/api/auth/update-teacher-location';
+  static String get updateStudentLocation =>
+      '$baseUrl/api/auth/update-student-location';
 
   // Chat endpoints
   static String get chatBase => '$baseUrl/api/chat';
@@ -101,6 +105,10 @@ class ApiConfig {
   // Spaces endpoints
   static String get spacesPublic => '$baseUrl/api/spaces';
   static String get spacesMe => '$baseUrl/api/spaces/me';
+  static String get portfolioPassCreateOrder =>
+      '$baseUrl/api/spaces/portfolio-pass/create-order';
+  static String get portfolioPassVerify =>
+      '$baseUrl/api/spaces/portfolio-pass/verify';
   static String get spacesUploadImage => '$baseUrl/api/spaces/upload-image';
   static String spaceByUserId(String userId) => '$baseUrl/api/spaces/$userId';
 }

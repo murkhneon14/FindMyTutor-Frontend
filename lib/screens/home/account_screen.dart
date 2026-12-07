@@ -488,20 +488,20 @@ class _AccountScreenState extends State<AccountScreen> {
             // Advertisement Banner
             _buildAdvertisementBanner(),
             const SizedBox(height: 20),
-            // Menu Items (hide Premium upgrade for premium users)
-            if (!_isPremium)
-              _buildMenuItem(
-                Icons.language,
-                'Our website',
-                'FindMyTutor.app',
-                () async {
-                  final url = Uri.parse('https://findmytutor.app');
-                  if (await canLaunchUrl(url)) {
-                    await launchUrl(url, mode: LaunchMode.externalApplication);
-                  }
-                },
-                isPremium: true,
-              ),
+            // Website link remains available to premium and free users.
+            _buildMenuItem(
+              Icons.language,
+              'Our website',
+              'FindMyTutor.app',
+              () async {
+                final url = Uri.parse('https://findmytutor.app');
+                if (await canLaunchUrl(url)) {
+                  await launchUrl(url, mode: LaunchMode.externalApplication);
+                }
+              },
+              isPremium: true,
+            ),
+            const SizedBox(height: 12),
             // Teacher verification — only shown to teachers
             if (_user != null && _user!['role'] == 'teacher')
               _buildMenuItem(

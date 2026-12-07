@@ -28,7 +28,7 @@ android {
         applicationId = "com.findmytutor.app"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
-        minSdk = 23  // Required for Firebase
+        minSdk = 24  // Required for Play Automatic Protection (formerly Play Integrity)
         targetSdk = flutter.targetSdkVersion.coerceAtLeast(35)
         versionCode = flutter.versionCode
         versionName = flutter.versionName

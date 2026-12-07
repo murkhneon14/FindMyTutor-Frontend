@@ -2226,8 +2226,6 @@ class _ExploreScreenState extends State<ExploreScreen>
             ),
           ),
         ),
-        if (!_hasPremiumAccess)
-          SliverToBoxAdapter(child: _buildExplorePremiumCard()),
         const SliverToBoxAdapter(child: StudyPlaylistCarousel()),
       ],
     );
@@ -2583,62 +2581,6 @@ class _ExploreScreenState extends State<ExploreScreen>
                 ),
               ),
             ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildExplorePremiumCard() {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
-      child: Container(
-        decoration: BoxDecoration(
-          gradient: const LinearGradient(colors: [_royalPlum, _royalNavy]),
-          borderRadius: BorderRadius.circular(22),
-        ),
-        child: Material(
-          color: Colors.transparent,
-          borderRadius: BorderRadius.circular(22),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(22),
-            onTap: () => Navigator.push(
-              context,
-              MaterialPageRoute(builder: (_) => const SubscriptionScreen()),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(18),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.auto_awesome_rounded,
-                    color: _royalGold,
-                    size: 28,
-                  ),
-                  const SizedBox(width: 12),
-                  const Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Make learning your superpower',
-                          style: TextStyle(
-                            color: _royalGold,
-                            fontWeight: FontWeight.w800,
-                          ),
-                        ),
-                        SizedBox(height: 4),
-                        Text(
-                          'Explore premium tools for your journey',
-                          style: TextStyle(color: Colors.white70, fontSize: 12),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const Icon(Icons.arrow_forward_rounded, color: _royalGold),
-                ],
-              ),
-            ),
           ),
         ),
       ),
