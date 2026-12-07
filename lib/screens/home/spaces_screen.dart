@@ -62,6 +62,7 @@ class _SpacesScreenState extends State<SpacesScreen>
   bool _editing = false;
   bool _browseSpaces = true;
   bool _loadingCommunitySpaces = true;
+  bool _communitySpacesLoadFailed = false;
   String _communityFilter = 'All';
   final List<Map<String, dynamic>> _communitySpaces = [];
   bool _animated = true;
@@ -90,6 +91,12 @@ class _SpacesScreenState extends State<SpacesScreen>
   }
 
   Future<void> _loadCommunitySpaces() async {
+    if (mounted && !_loadingCommunitySpaces) {
+      setState(() {
+        _loadingCommunitySpaces = true;
+        _communitySpacesLoadFailed = false;
+      });
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
       final currentUserId = prefs.getString('user_id');
@@ -100,10 +107,16 @@ class _SpacesScreenState extends State<SpacesScreen>
           ..clear()
           ..addAll(published);
         _loadingCommunitySpaces = false;
+        _communitySpacesLoadFailed = false;
       });
     } catch (error) {
       debugPrint('Community Spaces load failed: $error');
-      if (mounted) setState(() => _loadingCommunitySpaces = false);
+      if (mounted) {
+        setState(() {
+          _loadingCommunitySpaces = false;
+          _communitySpacesLoadFailed = true;
+        });
+      }
     }
   }
 
@@ -114,11 +127,15 @@ class _SpacesScreenState extends State<SpacesScreen>
       final response = await http
           .get(Uri.parse('${ApiConfig.spacesPublic}?page=1&limit=30'))
           .timeout(const Duration(seconds: 10));
-      if (response.statusCode != 200 || response.body.trim().startsWith('<')) {
-        return [];
+      if (response.statusCode != 200) {
+        throw HttpException(
+          'Published Spaces request failed (${response.statusCode})',
+        );
       }
       final decoded = jsonDecode(response.body);
-      if (decoded is! Map || decoded['spaces'] is! List) return [];
+      if (decoded is! Map || decoded['spaces'] is! List) {
+        throw const FormatException('Published Spaces response is invalid');
+      }
       final rows = decoded['spaces'] as List<dynamic>;
       return rows
           .whereType<Map>()
@@ -149,7 +166,7 @@ class _SpacesScreenState extends State<SpacesScreen>
           .toList();
     } catch (error) {
       debugPrint('Could not load published Spaces: $error');
-      return [];
+      rethrow;
     }
   }
 
@@ -1436,6 +1453,17 @@ class _SpacesScreenState extends State<SpacesScreen>
                           letterSpacing: -.8,
                         ),
                       ),
+                      const Spacer(),
+                      IconButton(
+                        tooltip: 'Refresh community spaces',
+                        onPressed: _loadingCommunitySpaces
+                            ? null
+                            : _loadCommunitySpaces,
+                        icon: const Icon(
+                          Icons.refresh_rounded,
+                          color: Color(0xFF42614B),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -1478,39 +1506,46 @@ class _SpacesScreenState extends State<SpacesScreen>
                   ),
                 ),
                 Expanded(
-                  child: ListView(
-                    physics: const BouncingScrollPhysics(),
-                    padding: const EdgeInsets.fromLTRB(12, 3, 12, 190),
-                    children: [
-                      _myPortfolioCard(),
-                      if (_loadingCommunitySpaces)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(vertical: 34),
-                          child: Center(child: CircularProgressIndicator()),
-                        )
-                      else if (_communitySpaces.isEmpty)
-                        _communityEmptyState()
-                      else ...[
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-                          child: Text(
-                            'COMMUNITY SPACES',
-                            style: TextStyle(
-                              color: const Color(0xFF78847A),
-                              fontSize: 10,
-                              letterSpacing: 1.4,
-                              fontWeight: FontWeight.w900,
+                  child: RefreshIndicator(
+                    onRefresh: _loadCommunitySpaces,
+                    child: ListView(
+                      physics: const AlwaysScrollableScrollPhysics(
+                        parent: BouncingScrollPhysics(),
+                      ),
+                      padding: const EdgeInsets.fromLTRB(12, 3, 12, 190),
+                      children: [
+                        _myPortfolioCard(),
+                        if (_loadingCommunitySpaces)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(vertical: 34),
+                            child: Center(child: CircularProgressIndicator()),
+                          )
+                        else if (_communitySpacesLoadFailed)
+                          _communitySpacesErrorState()
+                        else if (_communitySpaces.isEmpty)
+                          _communityEmptyState()
+                        else ...[
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+                            child: Text(
+                              'COMMUNITY SPACES',
+                              style: TextStyle(
+                                color: const Color(0xFF78847A),
+                                fontSize: 10,
+                                letterSpacing: 1.4,
+                                fontWeight: FontWeight.w900,
+                              ),
                             ),
                           ),
-                        ),
-                        for (
-                          var index = 0;
-                          index < _communitySpaces.length;
-                          index++
-                        )
-                          _communitySpaceCard(_communitySpaces[index], index),
+                          for (
+                            var index = 0;
+                            index < _communitySpaces.length;
+                            index++
+                          )
+                            _communitySpaceCard(_communitySpaces[index], index),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
                 ),
               ],
@@ -1695,6 +1730,43 @@ class _SpacesScreenState extends State<SpacesScreen>
       ),
     );
   }
+
+  Widget _communitySpacesErrorState() => Center(
+    child: Padding(
+      padding: const EdgeInsets.fromLTRB(22, 28, 22, 34),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(
+            Icons.cloud_off_rounded,
+            color: Color(0xFF829085),
+            size: 36,
+          ),
+          const SizedBox(height: 10),
+          const Text(
+            'Couldn’t load community spaces.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: Color(0xFF4D5D52),
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          const SizedBox(height: 5),
+          const Text(
+            'Check your connection and try again.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: Color(0xFF78847A), fontSize: 12),
+          ),
+          const SizedBox(height: 12),
+          TextButton.icon(
+            onPressed: _loadCommunitySpaces,
+            icon: const Icon(Icons.refresh_rounded),
+            label: const Text('Try again'),
+          ),
+        ],
+      ),
+    ),
+  );
 
   Widget _communityEmptyState() => Center(
     child: Padding(
@@ -2161,6 +2233,7 @@ class _SpacesScreenState extends State<SpacesScreen>
             _editing = false;
           });
           widget.onEditingChanged?.call(false);
+          _loadCommunitySpaces();
         }, size: 38),
         const Spacer(),
         Column(
