@@ -67,6 +67,7 @@ class _SpacesScreenState extends State<SpacesScreen>
   final List<Map<String, dynamic>> _communitySpaces = [];
   bool _animated = true;
   bool _isPublished = false;
+  bool _savingPublication = false;
   bool _loading = true;
   late final AnimationController _sparkleController;
   final List<_SpaceBlock> _blocks = [];
@@ -526,7 +527,7 @@ class _SpacesScreenState extends State<SpacesScreen>
     _selectedCanvasItemId = item.id;
   }
 
-  Future<void> _save() async {
+  Future<bool> _save({bool requireBackendConfirmation = false}) async {
     final prefs = await SharedPreferences.getInstance();
     final payload = {
       'name': _name,
@@ -551,29 +552,41 @@ class _SpacesScreenState extends State<SpacesScreen>
     };
     await prefs.setString(_storageKey, jsonEncode(payload));
 
-    // Sync to backend if authenticated (best-effort)
+    // Keep a local draft offline; publication can require backend confirmation.
     final token = prefs.getString('auth_token');
-    if (token != null && token.isNotEmpty) {
-      try {
-        final response = await http
-            .put(
-              Uri.parse(ApiConfig.spacesMe),
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': 'Bearer $token',
-              },
-              body: jsonEncode(payload),
-            )
-            .timeout(const Duration(seconds: 8));
-        if (response.statusCode < 200 || response.statusCode >= 300) {
-          debugPrint(
-            'Space backend sync failed (${response.statusCode}): '
-            '${response.body}',
-          );
-        }
-      } catch (e) {
-        debugPrint('Space backend sync failed: $e');
+    if (token == null || token.isEmpty) return !requireBackendConfirmation;
+
+    try {
+      final response = await http
+          .put(
+            Uri.parse(ApiConfig.spacesMe),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $token',
+            },
+            body: jsonEncode(payload),
+          )
+          .timeout(const Duration(seconds: 8));
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        debugPrint(
+          'Space backend sync failed (${response.statusCode}): '
+          '${response.body}',
+        );
+        return false;
       }
+
+      if (!requireBackendConfirmation) return true;
+
+      final decoded = jsonDecode(response.body);
+      final savedSpace = decoded is Map ? decoded['space'] : null;
+      return decoded is Map &&
+          decoded['success'] == true &&
+          savedSpace is Map &&
+          savedSpace['isPublished'] is bool &&
+          savedSpace['isPublished'] == _isPublished;
+    } catch (e) {
+      debugPrint('Space backend sync failed: $e');
+      return false;
     }
   }
 
@@ -1126,17 +1139,52 @@ class _SpacesScreenState extends State<SpacesScreen>
                   ),
                 ),
                 subtitle: Text(
-                  _isPublished
-                      ? 'Visible in Community Spaces'
-                      : 'Private (only visible to you)',
+                  _savingPublication
+                      ? 'Saving…'
+                      : _isPublished
+                          ? 'Visible in Community Spaces'
+                          : 'Private (only visible to you)',
                   style: const TextStyle(color: Colors.white60, fontSize: 12),
                 ),
                 value: _isPublished,
-                onChanged: (value) {
-                  setState(() => _isPublished = value);
-                  sheetSetState(() {});
-                  _save();
-                },
+                onChanged: _savingPublication
+                    ? null
+                    : (value) async {
+                        final previousValue = _isPublished;
+                        setState(() {
+                          _isPublished = value;
+                          _savingPublication = true;
+                        });
+                        sheetSetState(() {});
+
+                        var confirmed = false;
+                        try {
+                          confirmed = await _save(
+                            requireBackendConfirmation: true,
+                          );
+                        } catch (error) {
+                          debugPrint('Could not publish Space: $error');
+                        }
+                        if (!mounted) return;
+
+                        setState(() {
+                          if (!confirmed) _isPublished = previousValue;
+                          _savingPublication = false;
+                        });
+                        if (context.mounted) sheetSetState(() {});
+
+                        if (!confirmed) {
+                          await _save();
+                          if (!mounted) return;
+                          ScaffoldMessenger.of(this.context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Could not confirm the public setting. Please try again.',
+                              ),
+                            ),
+                          );
+                        }
+                      },
               ),
               const SizedBox(height: 12),
               Row(
