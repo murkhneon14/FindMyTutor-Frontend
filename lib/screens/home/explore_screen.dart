@@ -18,6 +18,8 @@ import '../subscription/subscription_screen.dart';
 import 'notifications_bottom_sheet.dart';
 import '../../services/notification_storage_service.dart';
 import '../../services/banner_service.dart';
+import '../../services/app_cache.dart';
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../widgets/location_drift_banner.dart';
 import '../../widgets/glossy_3d_button.dart';
@@ -37,7 +39,10 @@ class ExploreScreen extends StatefulWidget {
 }
 
 class _ExploreScreenState extends State<ExploreScreen>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
   static const Color _royalNavy = Color(0xFF3B1017);
   static const Color _royalPlum = Color(0xFF8E202B);
   static const Color _royalGold = Color(0xFFE8C66E);
@@ -224,6 +229,18 @@ class _ExploreScreenState extends State<ExploreScreen>
       vsync: this,
       duration: const Duration(milliseconds: 2200),
     )..repeat(reverse: true);
+    // Show the banners from the splash preload / last launch right away;
+    // fresh ones replace them quietly once they arrive.
+    _liveBanners = List.of(AppCache.instance.banners);
+    if (_liveBanners.isEmpty) {
+      AppCache.instance.loadSaved().then((_) {
+        if (mounted && _liveBanners.isEmpty &&
+            AppCache.instance.banners.isNotEmpty) {
+          setState(() => _liveBanners = List.of(AppCache.instance.banners));
+          _startAutoScroll();
+        }
+      });
+    }
     _getCurrentLocation();
     _loadCurrentUser();
     _loadPremiumStatus();
@@ -257,22 +274,8 @@ class _ExploreScreenState extends State<ExploreScreen>
     final token = prefs.getString('auth_token');
     if (token != null) {
       try {
-        final response = await http
-            .get(
-              Uri.parse(ApiConfig.me),
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': 'Bearer $token',
-              },
-            )
-            .timeout(
-              const Duration(seconds: 10),
-              onTimeout: () {
-                throw Exception(
-                  'Request timeout - please check your internet connection',
-                );
-              },
-            );
+        // Shared/cached with splash, Spaces and Account.
+        final response = await AppCache.instance.getMe(token);
 
         if (response.statusCode == 200) {
           final data = jsonDecode(response.body);
@@ -683,14 +686,25 @@ class _ExploreScreenState extends State<ExploreScreen>
       return;
     }
 
-    if (mounted) setState(() => _isLoadingBanners = true);
+    // Only show the loading card when there is nothing to show yet; otherwise
+    // keep the current banners on screen while fresh ones load.
+    if (mounted && _liveBanners.isEmpty) {
+      setState(() => _isLoadingBanners = true);
+    }
     try {
-      final banners = await BannerService.getNearbyBanners(
+      final banners = await AppCache.instance.fetchBanners(
         latitude: _currentLocation?.latitude,
         longitude: _currentLocation?.longitude,
         state: _selectedStateForBanner,
       );
       print('📦 Received ${banners.length} banners from BannerService');
+      // A failed background refresh returns nothing: keep what's on screen
+      // unless the user picked a different state.
+      if (banners.isEmpty &&
+          _selectedStateForBanner == null &&
+          _liveBanners.isNotEmpty) {
+        return;
+      }
       if (mounted) {
         setState(() {
           _liveBanners = banners;
@@ -1454,6 +1468,7 @@ class _ExploreScreenState extends State<ExploreScreen>
 
   @override
   Widget build(BuildContext context) {
+    super.build(context); // required by AutomaticKeepAliveClientMixin
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: const SystemUiOverlayStyle(
@@ -1697,7 +1712,20 @@ class _ExploreScreenState extends State<ExploreScreen>
                     storedCoordinates: _storedProfileCoordinates!,
                   ),
                 const SizedBox(height: 14),
-                _buildPromoBanner(),
+                // Cross-fade between loading / no-banner / banners states.
+                AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 350),
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  child: KeyedSubtree(
+                    key: ValueKey(
+                      _liveBanners.isNotEmpty
+                          ? 'banners'
+                          : (_isLoadingBanners ? 'loading' : 'empty'),
+                    ),
+                    child: _buildPromoBanner(),
+                  ),
+                ),
                 const SizedBox(height: 18),
                 _buildTabBar(),
                 const SizedBox(height: 14),
@@ -1801,24 +1829,23 @@ class _ExploreScreenState extends State<ExploreScreen>
               ),
               child: ClipRRect(
                 borderRadius: BorderRadius.circular(20),
-                child: Image.network(
-                  _liveBanners[index]['imageUrl'] ?? '',
+                // Saved on disk, so banners show instantly after the first
+                // download (and are pre-downloaded during splash).
+                child: CachedNetworkImage(
+                  imageUrl: _liveBanners[index]['imageUrl']?.toString() ?? '',
                   fit: BoxFit.fill,
                   width: double.infinity,
-                  loadingBuilder: (context, child, loadingProgress) {
-                    if (loadingProgress == null) return child;
+                  fadeInDuration: const Duration(milliseconds: 150),
+                  progressIndicatorBuilder: (context, url, progress) {
                     return Center(
                       child: CircularProgressIndicator(
-                        value: loadingProgress.expectedTotalBytes != null
-                            ? loadingProgress.cumulativeBytesLoaded /
-                                  loadingProgress.expectedTotalBytes!
-                            : null,
+                        value: progress.progress,
                         color: _royalGold,
                         strokeWidth: 2,
                       ),
                     );
                   },
-                  errorBuilder: (context, error, stackTrace) {
+                  errorWidget: (context, url, error) {
                     return _buildFallbackBanner();
                   },
                 ),

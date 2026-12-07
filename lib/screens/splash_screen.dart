@@ -1,12 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'onboarding/onboarding_screen.dart';
 import 'auth/auth_choice_screen.dart';
 import 'auth/signup_step2_screen.dart';
 import 'home/main_navigation.dart';
-import '../config/api.dart';
+import '../services/app_cache.dart';
 
 class SplashScreen extends StatefulWidget {
   const SplashScreen({super.key});
@@ -29,8 +28,9 @@ class _SplashScreenState extends State<SplashScreen> {
     final isLoggedIn = authToken != null && authToken.isNotEmpty;
     print('🟦 Splash -> hasCompletedOnboarding=$hasCompletedOnboarding isLoggedIn=$isLoggedIn');
     
-    // Add a small delay for better UX
-    await Future.delayed(const Duration(milliseconds: 1500));
+    // Start loading what the main tabs need (profile, location, banners,
+    // Spaces) while the logo is showing, instead of a fixed delay.
+    final preload = AppCache.instance.preload(isLoggedIn ? authToken : null);
 
     if (mounted) {
       Widget nextScreen;
@@ -42,14 +42,37 @@ class _SplashScreenState extends State<SplashScreen> {
       } else if (isLoggedIn) {
         // Check if profile is complete before going to main app
         nextScreen = await _getNextScreenForLoggedInUser(authToken!);
+        // Give the preload a moment to finish so Explore opens with its
+        // banners ready. Anything slower keeps loading in the background.
+        try {
+          await preload.timeout(const Duration(milliseconds: 2500));
+        } catch (_) {}
       } else {
         // Onboarding done but not logged in - show auth screen
         nextScreen = const AuthChoiceScreen();
         print('➡️ Navigating to AuthChoiceScreen');
       }
       
+      if (!mounted) return;
+      // Cross-fade from the logo into the app instead of a hard cut.
       Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (context) => nextScreen),
+        PageRouteBuilder(
+          transitionDuration: const Duration(milliseconds: 450),
+          pageBuilder: (context, animation, secondaryAnimation) => nextScreen,
+          transitionsBuilder: (context, animation, secondaryAnimation, child) {
+            final curved = CurvedAnimation(
+              parent: animation,
+              curve: Curves.easeOutCubic,
+            );
+            return FadeTransition(
+              opacity: curved,
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.97, end: 1).animate(curved),
+                child: child,
+              ),
+            );
+          },
+        ),
       );
     }
   }
@@ -58,12 +81,11 @@ class _SplashScreenState extends State<SplashScreen> {
   /// If not, redirect them to SignupStep2Screen to finish setup.
   Future<Widget> _getNextScreenForLoggedInUser(String token) async {
     try {
-      final response = await http.get(
-        Uri.parse(ApiConfig.me),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
+      // Shared with Explore/Account/Spaces through AppCache, so the profile
+      // is fetched once at startup instead of once per screen.
+      final response = await AppCache.instance.getMe(
+        token,
+        timeout: const Duration(seconds: 5),
       );
 
       if (response.statusCode == 200) {

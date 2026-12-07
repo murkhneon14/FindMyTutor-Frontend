@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../config/api.dart';
 import 'fcm_service.dart';
+import 'app_cache.dart';
 
 /// Service to handle OTP Authentication via Message Central (backend).
 /// Replaces the old Firebase Phone Auth approach.
@@ -270,6 +271,7 @@ class AuthService {
       
       // Clear all cached data completely
       await prefs.clear();
+      AppCache.instance.clear();
       
       // Restore non-user preferences
       if (isDarkMode != null) {

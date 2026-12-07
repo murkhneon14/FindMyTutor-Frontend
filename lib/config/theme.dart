@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/cupertino.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:animations/animations.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 // ThemeNotifier class to manage theme changes
@@ -71,8 +73,21 @@ class AppTheme {
   }
 
   // Light Theme
+  /// Smooth screen-to-screen transitions for every MaterialPageRoute:
+  /// a gentle horizontal shared-axis slide + fade on Android, and the native
+  /// swipe-back slide on iOS.
+  static const PageTransitionsTheme pageTransitions = PageTransitionsTheme(
+    builders: {
+      TargetPlatform.android: SharedAxisPageTransitionsBuilder(
+        transitionType: SharedAxisTransitionType.horizontal,
+      ),
+      TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+    },
+  );
+
   static ThemeData get lightTheme {
     return ThemeData(
+      pageTransitionsTheme: pageTransitions,
       useMaterial3: true,
       brightness: Brightness.light,
       colorScheme: ColorScheme.light(
@@ -158,6 +173,7 @@ class AppTheme {
   // Dark Theme
   static ThemeData get darkTheme {
     return ThemeData(
+      pageTransitionsTheme: pageTransitions,
       useMaterial3: true,
       brightness: Brightness.dark,
       colorScheme: const ColorScheme.dark(

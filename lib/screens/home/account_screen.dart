@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:http/http.dart' as http;
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:provider/provider.dart';
@@ -13,6 +12,7 @@ import 'privacy_policy_screen.dart';
 import 'terms_screen.dart';
 import '../subscription/subscription_screen.dart';
 import '../../services/auth_service.dart';
+import '../../services/app_cache.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../services/subscription_service.dart';
 import '../../models/subscription_model.dart';
@@ -26,9 +26,16 @@ class AccountScreen extends StatefulWidget {
   State<AccountScreen> createState() => _AccountScreenState();
 }
 
-class _AccountScreenState extends State<AccountScreen> {
+class _AccountScreenState extends State<AccountScreen>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
   bool _isLoggedIn = false; // This would come from your auth state management
   bool _loading = false;
+  // First load may use the profile fetched during splash; later refreshes
+  // (after editing the profile, subscribing, ...) always hit the server.
+  bool _meLoadedOnce = false;
   bool _isPremium = false;
   SubscriptionModel? _subscription;
   Map<String, dynamic>? _user;
@@ -60,18 +67,27 @@ class _AccountScreenState extends State<AccountScreen> {
   }
 
   Future<void> _fetchMe(String token) async {
-    setState(() {
-      _loading = true;
-    });
+    // Show the profile saved on the phone instantly instead of a placeholder.
+    if (_user == null) {
+      await AppCache.instance.loadSaved();
+      final saved = AppCache.instance.savedMe?['user'];
+      if (saved is Map<String, dynamic> && mounted) {
+        setState(() => _user = saved);
+      }
+    }
+    // Only show the loading bar when there is nothing to show yet.
+    if (_user == null && mounted) {
+      setState(() {
+        _loading = true;
+      });
+    }
     try {
       print('🔍 Fetching user profile from: ${ApiConfig.me}');
-      final response = await http.get(
-        Uri.parse(ApiConfig.me),
-        headers: {
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer $token',
-        },
+      final response = await AppCache.instance.getMe(
+        token,
+        force: _meLoadedOnce,
       );
+      _meLoadedOnce = true;
       print('👤 Profile response: ${response.statusCode} - ${response.body}');
 
       if (response.statusCode == 200) {
@@ -255,6 +271,7 @@ class _AccountScreenState extends State<AccountScreen> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context); // required by AutomaticKeepAliveClientMixin
     return _isLoggedIn ? _buildProfileView() : _buildAuthView();
   }
 

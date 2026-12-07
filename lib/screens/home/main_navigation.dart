@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../config/theme.dart';
 import '../../services/global_notification_manager.dart';
@@ -24,6 +25,16 @@ class _MainNavigationState extends State<MainNavigation>
   final GlobalNotificationManager _notificationManager =
       GlobalNotificationManager();
   late PageController _pageController;
+  // Drives the quick fade-through used when jumping between far-apart tabs.
+  late final AnimationController _tabFade = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 260),
+    value: 1,
+  );
+  late final Animation<double> _tabFadeCurve = CurvedAnimation(
+    parent: _tabFade,
+    curve: Curves.easeOutCubic,
+  );
 
   @override
   void initState() {
@@ -61,6 +72,7 @@ class _MainNavigationState extends State<MainNavigation>
   @override
   void dispose() {
     _pageController.dispose();
+    _tabFade.dispose();
     super.dispose();
   }
 
@@ -71,19 +83,42 @@ class _MainNavigationState extends State<MainNavigation>
       onEditingChanged: (editing) {
         if (mounted) setState(() => _spacesEditing = editing);
       },
-      onOpenMessages: () => _pageController.animateToPage(
-        0,
-        duration: const Duration(milliseconds: 300),
-        curve: Curves.easeInOutCubic,
-      ),
+      onOpenMessages: () => _goToTab(0),
     ),
     const AccountScreen(),
   ];
 
+  /// Neighbouring tabs slide across; tabs further apart fade through, so the
+  /// tab in between never flashes past.
+  void _goToTab(int index) {
+    if (index == _currentIndex) return;
+    HapticFeedback.selectionClick();
+    final distance = (index - _currentIndex).abs();
+    if (distance == 1) {
+      _pageController.animateToPage(
+        index,
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutCubic,
+      );
+    } else {
+      _pageController.jumpToPage(index);
+      _tabFade.forward(from: 0);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: PageView(
+      body: AnimatedBuilder(
+        animation: _tabFadeCurve,
+        builder: (context, child) => Opacity(
+          opacity: _tabFadeCurve.value,
+          child: Transform.scale(
+            scale: 0.98 + 0.02 * _tabFadeCurve.value,
+            child: child,
+          ),
+        ),
+        child: PageView(
         controller: _pageController,
         onPageChanged: (index) {
           setState(() {
@@ -94,6 +129,7 @@ class _MainNavigationState extends State<MainNavigation>
             ? const NeverScrollableScrollPhysics()
             : const BouncingScrollPhysics(),
         children: _screens,
+        ),
       ),
       bottomNavigationBar: Consumer<ThemeNotifier>(
         builder: (context, themeNotifier, _) {
@@ -174,13 +210,7 @@ class _MainNavigationState extends State<MainNavigation>
 
     return GestureDetector(
       onTap: enabled
-          ? () {
-              _pageController.animateToPage(
-                index,
-                duration: const Duration(milliseconds: 300),
-                curve: Curves.easeInOutCubic,
-              );
-            }
+          ? () => _goToTab(index)
           : null,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),

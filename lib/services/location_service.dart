@@ -13,7 +13,11 @@ class LocationService {
   static const double _driftThresholdKm = 5.0;
 
   // Get current location with permission handling
-  static Future<Position?> getCurrentLocation() async {
+  ///
+  /// When nothing is cached yet and [allowLastKnown] is true, the phone's last
+  /// known position is returned straight away (no GPS wait) and a precise fix
+  /// is fetched in the background to replace it.
+  static Future<Position?> getCurrentLocation({bool allowLastKnown = true}) async {
     // Return cached position instantly if available
     if (_cachedPosition != null) {
       print('📍 Using cached position (instant): ${_cachedPosition!.latitude}, ${_cachedPosition!.longitude}');
@@ -40,6 +44,24 @@ class LocationService {
         throw Exception('Location permissions are permanently denied. Please enable them in settings.');
       }
 
+      if (allowLastKnown) {
+        try {
+          final lastKnown = await Geolocator.getLastKnownPosition();
+          if (lastKnown != null) {
+            _cachedPosition = lastKnown;
+            print('📍 Using last known position (instant), refining in background');
+            Geolocator.getCurrentPosition(
+              desiredAccuracy: LocationAccuracy.high,
+            ).then((precise) => _cachedPosition = precise).catchError((_) {
+              return lastKnown;
+            });
+            return lastKnown;
+          }
+        } catch (_) {
+          // Not supported on this platform; fall through to a fresh fix.
+        }
+      }
+
       // Fetch with high accuracy
       print('📍 Fetching fresh location (high accuracy)...');
       Position position = await Geolocator.getCurrentPosition(
@@ -60,7 +82,7 @@ class LocationService {
   // Force a fresh location fetch (bypasses cache)
   static Future<Position?> getFreshLocation() async {
     _cachedPosition = null;
-    return getCurrentLocation();
+    return getCurrentLocation(allowLastKnown: false);
   }
 
   // Check if location permission is granted

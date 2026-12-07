@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:http/http.dart' as http;
+import 'package:shared_preferences/shared_preferences.dart';
 import '../config/api.dart';
 
 class BannerService {
@@ -13,14 +14,31 @@ class BannerService {
       String? userState = state;
 
       // Reverse geocode in app to reduce backend load and ensure state is found 
+      // The state for a place doesn't change, so remember it per ~1 km area
+      // instead of asking OpenStreetMap on every launch.
+      final geoKey = (latitude != null && longitude != null)
+          ? 'geo_state_${latitude.toStringAsFixed(2)}_${longitude.toStringAsFixed(2)}'
+          : null;
+      if (userState == null && geoKey != null) {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          userState = prefs.getString(geoKey);
+        } catch (_) {}
+      }
       if (userState == null && latitude != null && longitude != null) {
         try {
           final geoUrl = 'https://nominatim.openstreetmap.org/reverse?lat=$latitude&lon=$longitude&format=json';
-          final geoRes = await http.get(Uri.parse(geoUrl));
+          final geoRes = await http
+              .get(Uri.parse(geoUrl))
+              .timeout(const Duration(seconds: 5));
           if (geoRes.statusCode == 200) {
             final geoData = jsonDecode(geoRes.body);
             userState = geoData['address']?['state'];
             print('🌐 Flutter Geocoded State: $userState');
+            if (userState != null && geoKey != null) {
+              final prefs = await SharedPreferences.getInstance();
+              await prefs.setString(geoKey, userState);
+            }
           }
         } catch (e) {
           print('❌ Flutter Geocoding error: $e');

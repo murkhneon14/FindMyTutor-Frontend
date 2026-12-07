@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:http/http.dart' as http;
@@ -12,6 +13,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../config/api.dart';
 import '../../services/boost_service.dart';
+import '../../services/app_cache.dart';
 import '../../services/portfolio_pass_service.dart';
 import '../subscription/subscription_screen.dart';
 
@@ -33,7 +35,11 @@ class SpacesScreen extends StatefulWidget {
   State<SpacesScreen> createState() => _SpacesScreenState();
 }
 
-class _SpacesScreenState extends State<SpacesScreen> {
+class _SpacesScreenState extends State<SpacesScreen>
+    with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
   static const _storageKey = 'personal_space_v1';
   static const _defaultBackgroundAsset =
       'assets/images/spaces_bliss_background.jpeg';
@@ -95,7 +101,7 @@ class _SpacesScreenState extends State<SpacesScreen> {
       _browseSpaces = false;
     } else {
       _loadSpace();
-      _loadCommunitySpaces();
+      _loadCommunitySpaces(useCache: true);
     }
   }
 
@@ -105,7 +111,7 @@ class _SpacesScreenState extends State<SpacesScreen> {
     super.dispose();
   }
 
-  Future<void> _loadCommunitySpaces() async {
+  Future<void> _loadCommunitySpaces({bool useCache = false}) async {
     if (mounted && !_loadingCommunitySpaces) {
       setState(() {
         _loadingCommunitySpaces = true;
@@ -115,7 +121,10 @@ class _SpacesScreenState extends State<SpacesScreen> {
     try {
       final prefs = await SharedPreferences.getInstance();
       final currentUserId = prefs.getString('user_id');
-      final published = await _fetchPublishedSpaces(currentUserId);
+      final published = await _fetchPublishedSpaces(
+        currentUserId,
+        useCache: useCache,
+      );
       if (!mounted) return;
       setState(() {
         _communitySpaces
@@ -136,12 +145,16 @@ class _SpacesScreenState extends State<SpacesScreen> {
   }
 
   Future<List<Map<String, dynamic>>> _fetchPublishedSpaces(
-    String? currentUserId,
-  ) async {
+    String? currentUserId, {
+    bool useCache = false,
+  }) async {
     try {
-      final response = await http
-          .get(Uri.parse('${ApiConfig.spacesPublic}?page=1&limit=30'))
-          .timeout(const Duration(seconds: 10));
+      // The first load reuses the list preloaded during splash; refreshes
+      // (pull to refresh, retry) always ask the server.
+      final response = await AppCache.instance.get(
+        '${ApiConfig.spacesPublic}?page=1&limit=30',
+        force: !useCache,
+      );
       if (response.statusCode != 200) {
         throw HttpException(
           'Published Spaces request failed (${response.statusCode})',
@@ -268,15 +281,14 @@ class _SpacesScreenState extends State<SpacesScreen> {
     var seedBackendFromCache = false;
     if (token != null && token.isNotEmpty) {
       try {
-        final response = await http
-            .get(
-              Uri.parse(ApiConfig.spacesMe),
-              headers: {
-                'Content-Type': 'application/json',
-                'Authorization': 'Bearer $token',
-              },
-            )
-            .timeout(const Duration(seconds: 5));
+        // Uses the copy preloaded during splash once, then drops it, so a
+        // later reload always reads the latest saved Space from the server.
+        final response = await AppCache.instance.get(
+          ApiConfig.spacesMe,
+          token: token,
+          consume: true,
+          timeout: const Duration(seconds: 5),
+        );
         debugPrint('Spaces GET /me status: ${response.statusCode}');
         if (response.statusCode == 200) {
           final remote = _spaceFromResponse(response.body);
@@ -378,25 +390,25 @@ class _SpacesScreenState extends State<SpacesScreen> {
         ..clear()
         ..addAll(_defaultBlocks(_role));
     }
-    if (token != null && token.isNotEmpty) {
-      _developerPassBypass = await _isDeveloperAccount(token);
-    }
+    // Show the Space now; the developer-account check runs afterwards instead
+    // of keeping the spinner up for another network request.
     if (mounted) setState(() => _loading = false);
+    if (token != null && token.isNotEmpty) {
+      final bypass = await _isDeveloperAccount(token);
+      if (mounted && bypass != _developerPassBypass) {
+        setState(() => _developerPassBypass = bypass);
+      }
+    }
     if (seedBackendFromCache) await _save();
   }
 
   Future<bool> _isDeveloperAccount(String token) async {
     const developerPhones = {'7004584141', '9365548017'};
     try {
-      final response = await http
-          .get(
-            Uri.parse(ApiConfig.me),
-            headers: {
-              'Content-Type': 'application/json',
-              'Authorization': 'Bearer $token',
-            },
-          )
-          .timeout(const Duration(seconds: 8));
+      final response = await AppCache.instance.getMe(
+        token,
+        timeout: const Duration(seconds: 8),
+      );
       if (response.statusCode != 200) return false;
       final decoded = jsonDecode(response.body);
       final user = decoded is Map ? decoded['user'] : null;
@@ -1507,7 +1519,28 @@ class _SpacesScreenState extends State<SpacesScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) return const Center(child: CircularProgressIndicator());
+    super.build(context); // required by AutomaticKeepAliveClientMixin
+    // Fade the Space in once it has loaded instead of popping in.
+    return AnimatedSwitcher(
+      duration: const Duration(milliseconds: 300),
+      switchInCurve: Curves.easeOutCubic,
+      layoutBuilder: (current, previous) => Stack(
+        fit: StackFit.expand,
+        children: [...previous, if (current != null) current],
+      ),
+      child: _loading
+          ? const Center(
+              key: ValueKey('spaces-loading'),
+              child: CircularProgressIndicator(),
+            )
+          : KeyedSubtree(
+              key: const ValueKey('spaces-content'),
+              child: Builder(builder: _buildLoaded),
+            ),
+    );
+  }
+
+  Widget _buildLoaded(BuildContext context) {
     if (_browseSpaces) return _communityBrowseScreen();
     final size = MediaQuery.sizeOf(context);
     return Scaffold(
@@ -2417,14 +2450,93 @@ class _SpacesScreenState extends State<SpacesScreen> {
     }
   }
 
+  /// Full community Spaces already opened this session, so reopening is instant.
+  static final Map<String, Map<String, dynamic>> _openedSpaceCache = {};
+
+  /// True while a community Space is being opened; extra taps are ignored so
+  /// the same Space isn't pushed several times.
+  bool _openingCommunitySpace = false;
+
+  /// Small "Opening Space…" card over a dimmed screen. It also blocks taps
+  /// and the back button until the Space is ready.
+  void _showOpeningIndicator() {
+    showGeneralDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      barrierColor: Colors.black26,
+      transitionDuration: const Duration(milliseconds: 160),
+      pageBuilder: (dialogContext, _, __) => PopScope(
+        canPop: false,
+        child: Center(
+          child: Material(
+            color: Colors.white,
+            elevation: 6,
+            borderRadius: BorderRadius.circular(18),
+            child: const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 22, vertical: 18),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  SizedBox(
+                    width: 22,
+                    height: 22,
+                    child: CircularProgressIndicator(strokeWidth: 2.4),
+                  ),
+                  SizedBox(width: 14),
+                  Text(
+                    'Opening Space…',
+                    style: TextStyle(
+                      fontSize: 15,
+                      fontWeight: FontWeight.w600,
+                      color: Colors.black87,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+      transitionBuilder: (context, animation, _, child) {
+        final curved = CurvedAnimation(
+          parent: animation,
+          curve: Curves.easeOutCubic,
+        );
+        return FadeTransition(
+          opacity: curved,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.92, end: 1).animate(curved),
+            child: child,
+          ),
+        );
+      },
+    );
+  }
+
   Future<void> _showCommunitySpace(Map<String, dynamic> space) async {
+    if (_openingCommunitySpace) return;
+    _openingCommunitySpace = true;
+    HapticFeedback.selectionClick();
+    var indicatorShown = false;
+    void hideIndicator() {
+      if (indicatorShown && mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+      }
+      indicatorShown = false;
+    }
+
     try {
       final rawId = space['userId'] ?? space['_id'] ?? space['id'];
       final id = rawId is Map
           ? (rawId['_id'] ?? rawId['id'] ?? '').toString()
           : rawId?.toString() ?? '';
       Map<String, dynamic> profile = Map<String, dynamic>.from(space);
-      if (id.isNotEmpty) {
+      final cached = id.isNotEmpty ? _openedSpaceCache[id] : null;
+      if (cached != null) {
+        profile = {...profile, ...cached};
+      } else if (id.isNotEmpty) {
+        _showOpeningIndicator();
+        indicatorShown = true;
         final prefs = await SharedPreferences.getInstance();
         final token = prefs.getString('auth_token');
         final response = await http
@@ -2439,9 +2551,13 @@ class _SpacesScreenState extends State<SpacesScreen> {
             .timeout(const Duration(seconds: 12));
         if (response.statusCode == 200) {
           final fullSpace = _spaceFromResponse(response.body);
-          if (fullSpace != null) profile = {...profile, ...fullSpace};
+          if (fullSpace != null) {
+            profile = {...profile, ...fullSpace};
+            _openedSpaceCache[id] = fullSpace;
+          }
         }
       }
+      hideIndicator();
 
       if (!profile.containsKey('blocks')) {
         _showImageUploadMessage(
@@ -2456,10 +2572,13 @@ class _SpacesScreenState extends State<SpacesScreen> {
         ),
       );
     } catch (error) {
+      hideIndicator();
       debugPrint('Could not open community Space: $error');
       if (mounted) {
         _showImageUploadMessage('Could not load this Space. Please try again.');
       }
+    } finally {
+      _openingCommunitySpace = false;
     }
   }
 
