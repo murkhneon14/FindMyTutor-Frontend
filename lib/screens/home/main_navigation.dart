@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -109,6 +111,8 @@ class _MainNavigationState extends State<MainNavigation>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      // Let the pages scroll underneath the floating frosted bar.
+      extendBody: true,
       body: AnimatedBuilder(
         animation: _tabFadeCurve,
         builder: (context, child) => Opacity(
@@ -132,126 +136,170 @@ class _MainNavigationState extends State<MainNavigation>
         ),
       ),
       bottomNavigationBar: Consumer<ThemeNotifier>(
-        builder: (context, themeNotifier, _) {
-          final isDarkMode = themeNotifier.isDarkMode;
-          return Container(
+        builder: (context, themeNotifier, _) =>
+            _buildFrostedNavBar(themeNotifier.isDarkMode),
+      ),
+    );
+  }
+
+  static const List<(IconData, IconData, String)> _navItems = [
+    (
+      Icons.chat_bubble_outline_rounded,
+      Icons.chat_bubble_rounded,
+      'Messages',
+    ),
+    (Icons.explore_outlined, Icons.explore, 'Explore'),
+    (
+      Icons.auto_awesome_mosaic_outlined,
+      Icons.auto_awesome_mosaic_rounded,
+      'Spaces',
+    ),
+    (Icons.person_outline_rounded, Icons.person_rounded, 'Account'),
+  ];
+
+  /// Floating frosted-glass pill with a highlight that slides to the active
+  /// tab (Apple-style).
+  Widget _buildFrostedNavBar(bool isDarkMode) {
+    const radius = 34.0;
+    final enabled = !_spacesEditing;
+
+    return SafeArea(
+      top: false,
+      minimum: const EdgeInsets.only(bottom: 10),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(22, 0, 22, 4),
+        child: AnimatedOpacity(
+          duration: const Duration(milliseconds: 200),
+          opacity: enabled ? 1 : 0.5,
+          child: DecoratedBox(
+            // Soft shadow outside the clip so it isn't cut off.
             decoration: BoxDecoration(
-              color: isDarkMode ? AppTheme.darkCardColor : Colors.white,
+              borderRadius: BorderRadius.circular(radius),
               boxShadow: [
                 BoxShadow(
-                  color: isDarkMode
-                      ? Colors.black.withOpacity(0.3)
-                      : Colors.black.withOpacity(0.05),
-                  blurRadius: 10,
-                  offset: const Offset(0, -5),
+                  color: Colors.black.withOpacity(isDarkMode ? 0.45 : 0.12),
+                  blurRadius: 28,
+                  offset: const Offset(0, 10),
                 ),
               ],
             ),
-            child: SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 8,
-                ),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceAround,
-                  children: [
-                    _buildNavItem(
-                      icon: Icons.chat_bubble_outline_rounded,
-                      activeIcon: Icons.chat_bubble_rounded,
-                      label: 'Messages',
-                      index: 0,
-                      isDarkMode: isDarkMode,
-                      enabled: !_spacesEditing,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(radius),
+              child: BackdropFilter(
+                filter: ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16),
+                child: Container(
+                  height: 66,
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(radius),
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: isDarkMode
+                          ? [
+                              Colors.white.withOpacity(0.10),
+                              Colors.white.withOpacity(0.03),
+                            ]
+                          : [
+                              // Clear glass: the page shows through.
+                              Colors.white.withOpacity(0.34),
+                              Colors.white.withOpacity(0.16),
+                            ],
                     ),
-                    _buildNavItem(
-                      icon: Icons.explore_outlined,
-                      activeIcon: Icons.explore,
-                      label: 'Explore',
-                      index: 1,
-                      isDarkMode: isDarkMode,
-                      enabled: !_spacesEditing,
+                    border: Border.all(
+                      color: Colors.white.withOpacity(isDarkMode ? 0.18 : 0.55),
+                      width: 1,
                     ),
-                    _buildNavItem(
-                      icon: Icons.auto_awesome_mosaic_outlined,
-                      activeIcon: Icons.auto_awesome_mosaic_rounded,
-                      label: 'Spaces',
-                      index: 2,
-                      isDarkMode: isDarkMode,
-                      enabled: !_spacesEditing,
-                    ),
-                    _buildNavItem(
-                      icon: Icons.person_outline_rounded,
-                      activeIcon: Icons.person_rounded,
-                      label: 'Account',
-                      index: 3,
-                      isDarkMode: isDarkMode,
-                      enabled: !_spacesEditing,
-                    ),
-                  ],
+                  ),
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      final slotWidth =
+                          constraints.maxWidth / _navItems.length;
+                      return Stack(
+                        children: [
+                          // Sliding highlight behind the active icon.
+                          AnimatedPositioned(
+                            duration: const Duration(milliseconds: 380),
+                            curve: Curves.easeOutCubic,
+                            left: slotWidth * _currentIndex,
+                            top: 0,
+                            bottom: 0,
+                            width: slotWidth,
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(radius - 6),
+                                color: isDarkMode
+                                    ? Colors.white.withOpacity(0.16)
+                                    : Colors.white.withOpacity(0.55),
+                                border: Border.all(
+                                  color: Colors.white.withOpacity(
+                                    isDarkMode ? 0.12 : 0.5,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          Row(
+                            children: [
+                              for (var i = 0; i < _navItems.length; i++)
+                                Expanded(
+                                  child: _buildNavItem(
+                                    index: i,
+                                    isDarkMode: isDarkMode,
+                                    enabled: enabled,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      );
+                    },
+                  ),
                 ),
               ),
             ),
-          );
-        },
+          ),
+        ),
       ),
     );
   }
 
   Widget _buildNavItem({
-    required IconData icon,
-    required IconData activeIcon,
-    required String label,
     required int index,
     required bool isDarkMode,
     bool enabled = true,
   }) {
+    final (icon, activeIcon, label) = _navItems[index];
     final isActive = _currentIndex == index;
+    final color = isActive
+        ? (isDarkMode ? Colors.white : AppTheme.primaryColor)
+        : (isDarkMode ? Colors.white70 : Colors.black54);
 
-    return GestureDetector(
-      onTap: enabled
-          ? () => _goToTab(index)
-          : null,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          color: isActive
-              ? AppTheme.primaryColor.withOpacity(0.1)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            AnimatedScale(
+    return Semantics(
+      label: label,
+      selected: isActive,
+      button: true,
+      child: Tooltip(
+        message: label,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: enabled ? () => _goToTab(index) : null,
+          child: Center(
+            child: AnimatedScale(
               scale: isActive ? 1.1 : 1.0,
-              duration: const Duration(milliseconds: 200),
-              curve: Curves.easeInOut,
-              child: Icon(
-                isActive ? activeIcon : icon,
-                color: isActive
-                    ? AppTheme.primaryColor
-                    : isDarkMode
-                    ? Colors.white70
-                    : AppTheme.textSecondary,
-                size: 26,
+              duration: const Duration(milliseconds: 250),
+              curve: Curves.easeOutBack,
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 200),
+                child: Icon(
+                  isActive ? activeIcon : icon,
+                  key: ValueKey(isActive),
+                  color: color,
+                  size: 26,
+                ),
               ),
             ),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: isActive ? FontWeight.w600 : FontWeight.w500,
-                color: isActive
-                    ? AppTheme.primaryColor
-                    : isDarkMode
-                    ? Colors.white70
-                    : AppTheme.textSecondary,
-              ),
-            ),
-          ],
+          ),
         ),
       ),
     );

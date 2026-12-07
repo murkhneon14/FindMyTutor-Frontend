@@ -372,8 +372,15 @@ class _AccountScreenState extends State<AccountScreen>
   Widget _buildProfileView() {
     return Scaffold(
       body: SafeArea(
+        // Let the page run under the floating frosted nav bar.
+        bottom: false,
         child: ListView(
-          padding: const EdgeInsets.all(20),
+          padding: EdgeInsets.fromLTRB(
+            20,
+            20,
+            20,
+            20 + MediaQuery.paddingOf(context).bottom,
+          ),
           children: [
             Row(
               children: [

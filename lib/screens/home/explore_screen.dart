@@ -475,7 +475,8 @@ class _ExploreScreenState extends State<ExploreScreen>
 
     return SafeArea(
       top: false,
-      bottom: false,
+      // Sits above the floating frosted nav bar (MainNavigation extendBody).
+      bottom: true,
       child: Container(
         width: double.infinity,
         margin: const EdgeInsets.fromLTRB(12, 8, 12, 10),
@@ -1478,17 +1479,33 @@ class _ExploreScreenState extends State<ExploreScreen>
       ),
       child: Scaffold(
         backgroundColor: isDarkMode ? _royalNavy : _royalCanvas,
+        // Page runs behind the verification card too, so only the green card
+        // shows there, not a strip of page background.
+        extendBody: true,
         body: SafeArea(
           top: false,
+          // Content runs under the floating frosted nav bar; each tab pads its
+          // own scroll end instead.
+          bottom: false,
           child: NestedScrollView(
             floatHeaderSlivers: false,
             physics: const ClampingScrollPhysics(),
             headerSliverBuilder: (context, innerBoxIsScrolled) {
               return [SliverToBoxAdapter(child: _buildHeader())];
             },
-            body: TabBarView(
-              controller: _tabController,
-              children: [_buildPopularTab(), _buildSearchTab()],
+            // Inside this Scaffold, the bottom inset covers both the floating
+            // nav bar and the verification card above it.
+            body: Builder(
+              builder: (innerContext) {
+                final bottomInset = MediaQuery.paddingOf(innerContext).bottom;
+                return TabBarView(
+                  controller: _tabController,
+                  children: [
+                    _buildPopularTab(bottomInset),
+                    _buildSearchTab(bottomInset),
+                  ],
+                );
+              },
             ),
           ),
         ),
@@ -2195,7 +2212,7 @@ class _ExploreScreenState extends State<ExploreScreen>
     );
   }
 
-  Widget _buildPopularTab() {
+  Widget _buildPopularTab(double bottomInset) {
     return CustomScrollView(
       physics: const ClampingScrollPhysics(),
       slivers: [
@@ -2254,6 +2271,14 @@ class _ExploreScreenState extends State<ExploreScreen>
           ),
         ),
         const SliverToBoxAdapter(child: StudyPlaylistCarousel()),
+        // Room to scroll the last section clear of the floating nav bar,
+        // painted the playlist footer's black so it runs on behind the bar.
+        SliverToBoxAdapter(
+          child: ColoredBox(
+            color: const Color(0xFF080808),
+            child: SizedBox(height: bottomInset + 12),
+          ),
+        ),
       ],
     );
   }
@@ -2614,7 +2639,7 @@ class _ExploreScreenState extends State<ExploreScreen>
     );
   }
 
-  Widget _buildSearchTab() {
+  Widget _buildSearchTab(double bottomInset) {
     final isDarkMode = Theme.of(context).brightness == Brightness.dark;
     final baseTheme = Theme.of(context);
 
@@ -2638,7 +2663,12 @@ class _ExploreScreenState extends State<ExploreScreen>
         physics: const ClampingScrollPhysics(),
         slivers: [
           SliverPadding(
-            padding: const EdgeInsets.all(20),
+            padding: EdgeInsets.fromLTRB(
+              20,
+              20,
+              20,
+              20 + bottomInset,
+            ),
             sliver: SliverList(
               delegate: SliverChildListDelegate([
                 const SizedBox(height: 20),

@@ -81,6 +81,8 @@ class _MessagesScreenState extends State<MessagesScreen>
 
     return Scaffold(
       body: SafeArea(
+        // Let the list run under the floating frosted nav bar.
+        bottom: false,
         child: Column(
           children: [
             Padding(
@@ -136,7 +138,12 @@ class _MessagesScreenState extends State<MessagesScreen>
                       : RefreshIndicator(
                           onRefresh: _loadChats,
                           child: ListView.builder(
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            padding: EdgeInsets.fromLTRB(
+                              16,
+                              0,
+                              16,
+                              MediaQuery.paddingOf(context).bottom + 12,
+                            ),
                             itemCount: _chatRooms.length,
                             itemBuilder: (context, index) {
                               final chatRoom = _chatRooms[index];
