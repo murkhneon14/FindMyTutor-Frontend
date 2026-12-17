@@ -55,6 +55,25 @@ class ApiConfig {
       '$baseUrl/api/auth/teacher-profile/$id';
   static String studentProfileById(String id) =>
       '$baseUrl/api/auth/student-profile/$id';
+
+  // Quick Request Panel
+  static String get quickRequests => '$baseUrl/api/requests';
+  static String get myQuickRequests => '$quickRequests/mine';
+  static String get matchingQuickRequests => '$quickRequests/matching';
+  static String get quickRequestAlerts => '$quickRequests/alerts';
+  static String quickRequestResponses(String requestId) =>
+      '$quickRequests/$requestId/responses';
+  static String quickRequestRespond(String requestId) =>
+      '$quickRequests/$requestId/respond';
+  static String quickRequestChat(String requestId) =>
+      '$quickRequests/$requestId/chat';
+  static String quickRequestAcceptTeacher(String requestId, String teacherId) =>
+      '$quickRequests/$requestId/accept/$teacherId';
+  static String quickRequestClose(String requestId) =>
+      '$quickRequests/$requestId/close';
+  static String quickRequestAlertRead(String alertId) =>
+      '$quickRequestAlerts/$alertId/read';
+
   static String get updateLocation =>
       '$baseUrl/api/auth/update-location'; // legacy
   static String get updateTeacherLocation =>
