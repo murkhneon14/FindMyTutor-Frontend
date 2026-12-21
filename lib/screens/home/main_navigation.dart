@@ -21,28 +21,29 @@ class MainNavigation extends StatefulWidget {
 }
 
 class _MainNavigationState extends State<MainNavigation>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   late int _currentIndex;
   bool _spacesEditing = false;
   final GlobalNotificationManager _notificationManager =
       GlobalNotificationManager();
   late PageController _pageController;
-  // Drives the quick fade-through used when jumping between far-apart tabs.
-  late final AnimationController _tabFade = AnimationController(
+  // Fade-through on tab taps: page visibility (1 = fully shown).
+  late final AnimationController _pageFade = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 260),
     value: 1,
   );
-  late final Animation<double> _tabFadeCurve = CurvedAnimation(
-    parent: _tabFade,
-    curve: Curves.easeOutCubic,
-  );
+  bool _fadingIn = false; // false: old page leaving, true: new page arriving
+  double _direction = 1; // +1 moving to a tab on the right, -1 to the left
+  int _transitionId = 0;
+  late int _targetIndex;
+
 
   @override
   void initState() {
     super.initState();
     _currentIndex = widget.initialIndex.clamp(0, 3);
     _pageController = PageController(initialPage: _currentIndex);
+    _targetIndex = _currentIndex;
     print('🔔 MainNavigation initState - setting up notification manager');
     // Initialize global notification manager after first frame
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -74,7 +75,7 @@ class _MainNavigationState extends State<MainNavigation>
   @override
   void dispose() {
     _pageController.dispose();
-    _tabFade.dispose();
+    _pageFade.dispose();
     super.dispose();
   }
 
@@ -90,22 +91,45 @@ class _MainNavigationState extends State<MainNavigation>
     const AccountScreen(),
   ];
 
-  /// Neighbouring tabs slide across; tabs further apart fade through, so the
-  /// tab in between never flashes past.
-  void _goToTab(int index) {
-    if (index == _currentIndex) return;
+  /// Shared-axis switch for every tab tap: the old page fades out drifting
+  /// away, the new one fades in drifting into place from the side of the tab
+  /// you picked. A new tap mid-transition redirects from wherever the fade is.
+  Future<void> _goToTab(int index) async {
+    if (index == _targetIndex) return;
     HapticFeedback.selectionClick();
-    final distance = (index - _currentIndex).abs();
-    if (distance == 1) {
-      _pageController.animateToPage(
-        index,
-        duration: const Duration(milliseconds: 320),
-        curve: Curves.easeOutCubic,
-      );
-    } else {
-      _pageController.jumpToPage(index);
-      _tabFade.forward(from: 0);
+    _targetIndex = index;
+    final id = ++_transitionId;
+    setState(() {
+      _direction = index > _currentIndex ? 1 : -1;
+      _currentIndex = index;
+      _fadingIn = false;
+    });
+    try {
+      await _pageFade
+          .animateTo(
+            0,
+            duration: const Duration(milliseconds: 110),
+            curve: Curves.easeIn,
+          )
+          .orCancel;
+    } on TickerCanceled {
+      return;
     }
+    if (!mounted || id != _transitionId) return;
+    _pageController.jumpToPage(index);
+    setState(() => _fadingIn = true);
+    try {
+      await _pageFade
+          .animateTo(
+            1,
+            duration: const Duration(milliseconds: 240),
+            curve: Curves.easeOutCubic,
+          )
+          .orCancel;
+    } on TickerCanceled {
+      return;
+    }
+    if (mounted && id == _transitionId) setState(() => _fadingIn = false);
   }
 
   @override
@@ -114,17 +138,22 @@ class _MainNavigationState extends State<MainNavigation>
       // Let the pages scroll underneath the floating frosted bar.
       extendBody: true,
       body: AnimatedBuilder(
-        animation: _tabFadeCurve,
-        builder: (context, child) => Opacity(
-          opacity: _tabFadeCurve.value,
-          child: Transform.scale(
-            scale: 0.98 + 0.02 * _tabFadeCurve.value,
-            child: child,
-          ),
-        ),
+        animation: _pageFade,
+        builder: (context, child) {
+          // Old page drifts out away from the new tab; the new one drifts in
+          // from that side. Short 30 px shift keeps it light and smooth.
+          final hidden = 1 - _pageFade.value;
+          final dx = (_fadingIn ? 30.0 : -30.0) * _direction * hidden;
+          return Opacity(
+            opacity: _pageFade.value,
+            child: Transform.translate(offset: Offset(dx, 0), child: child),
+          );
+        },
         child: PageView(
         controller: _pageController,
         onPageChanged: (index) {
+          // Finger swipes (and the jump inside a fade-through) land here.
+          _targetIndex = index;
           setState(() {
             _currentIndex = index;
           });

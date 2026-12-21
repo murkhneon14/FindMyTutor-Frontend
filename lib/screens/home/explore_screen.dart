@@ -1546,8 +1546,20 @@ class _ExploreScreenState extends State<ExploreScreen>
               child: RepaintBoundary(child: _buildSnowfall()),
             ),
           ),
+          // Garland sits behind the title so the raised title paints over it.
+          Positioned(
+            top: -16,
+            left: 0,
+            right: 0,
+            child: AspectRatio(
+              aspectRatio: 1800 / 741,
+              child: _buildFestiveGarland(),
+            ),
+          ),
           Padding(
-            padding: EdgeInsets.fromLTRB(20, statusBarInset + 88, 20, 20),
+            // Title row raised ~1 cm (38 px); a little overlap with the
+            // garland is fine.
+            padding: EdgeInsets.fromLTRB(20, statusBarInset + 50, 20, 20),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1750,16 +1762,7 @@ class _ExploreScreenState extends State<ExploreScreen>
             ),
           ),
           Positioned(
-            top: -16,
-            left: 0,
-            right: 0,
-            child: AspectRatio(
-              aspectRatio: 1800 / 741,
-              child: _buildFestiveGarland(),
-            ),
-          ),
-          Positioned(
-            top: statusBarInset + 97,
+            top: statusBarInset + 59,
             right: 20,
             child: Row(
               mainAxisSize: MainAxisSize.min,
