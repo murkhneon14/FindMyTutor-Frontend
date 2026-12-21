@@ -790,15 +790,31 @@ class _ExploreScreenState extends State<ExploreScreen>
     return false;
   }
 
-  List<Map<String, dynamic>> _sortResultsByPremium(
+  bool _isBoosted(Map<String, dynamic> item) {
+    if (item['isBoosted'] == true) return true;
+    final user = item['userId'];
+    return user is Map && user['isBoosted'] == true;
+  }
+
+  double _distanceOf(Map<String, dynamic> item) {
+    final value = item['distance'];
+    if (value is num) return value.toDouble();
+    return double.tryParse(value?.toString() ?? '') ?? double.infinity;
+  }
+
+  /// Search result order: Boosted profiles first (paid placement), then
+  /// Premium members, then nearest first.
+  List<Map<String, dynamic>> _sortResults(
     List<Map<String, dynamic>> results,
   ) {
     results.sort((a, b) {
+      final aBoost = _isBoosted(a);
+      final bBoost = _isBoosted(b);
+      if (aBoost != bBoost) return aBoost ? -1 : 1;
       final aPrem = _isUserPremium(a);
       final bPrem = _isUserPremium(b);
-      if (aPrem && !bPrem) return -1;
-      if (!aPrem && bPrem) return 1;
-      return 0;
+      if (aPrem != bPrem) return aPrem ? -1 : 1;
+      return _distanceOf(a).compareTo(_distanceOf(b));
     });
     return results;
   }
@@ -950,7 +966,7 @@ class _ExploreScreenState extends State<ExploreScreen>
           }).toList();
         }
 
-        final sortedTutors = _sortResultsByPremium(filteredTutors);
+        final sortedTutors = _sortResults(filteredTutors);
 
         setState(() {
           _searchResults = sortedTutors;
@@ -1114,7 +1130,7 @@ class _ExploreScreenState extends State<ExploreScreen>
           }).toList();
         }
 
-        final sortedStudents = _sortResultsByPremium(filteredStudents);
+        final sortedStudents = _sortResults(filteredStudents);
 
         setState(() {
           _searchResults = sortedStudents;
@@ -1235,7 +1251,7 @@ class _ExploreScreenState extends State<ExploreScreen>
 
               if (mounted) {
                 setState(() {
-                  _searchResults = _sortResultsByPremium(
+                  _searchResults = _sortResults(
                     List<Map<String, dynamic>>.from(
                       studentsList.cast<Map<String, dynamic>>(),
                     ),
@@ -1275,7 +1291,7 @@ class _ExploreScreenState extends State<ExploreScreen>
 
             if (mounted) {
               setState(() {
-                _searchResults = _sortResultsByPremium(
+                _searchResults = _sortResults(
                   List<Map<String, dynamic>>.from(
                     (list as List).cast<Map<String, dynamic>>(),
                   ),
@@ -1338,7 +1354,7 @@ class _ExploreScreenState extends State<ExploreScreen>
 
           if (mounted) {
             setState(() {
-              _searchResults = _sortResultsByPremium(
+              _searchResults = _sortResults(
                 List<Map<String, dynamic>>.from(teachersList),
               );
             });
@@ -1388,7 +1404,7 @@ class _ExploreScreenState extends State<ExploreScreen>
               final tutors = data['tutors'] ?? data['teachers'] ?? [];
               if (mounted) {
                 setState(() {
-                  _searchResults = _sortResultsByPremium(
+                  _searchResults = _sortResults(
                     List<Map<String, dynamic>>.from(tutors),
                   );
                 });
@@ -1446,7 +1462,7 @@ class _ExploreScreenState extends State<ExploreScreen>
 
               if (mounted) {
                 setState(() {
-                  _searchResults = _sortResultsByPremium(
+                  _searchResults = _sortResults(
                     List<Map<String, dynamic>>.from(
                       filtered.cast<Map<String, dynamic>>(),
                     ),

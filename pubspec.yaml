@@ -1,7 +1,7 @@
 name: find_my_tutor
 description: A premium tutor marketplace app connecting students with qualified teachers. Find nearby tutors, book sessions, and learn with expert teachers.
 publish_to: 'none'
-version: 1.0.12+27  # Bump +N versionCode every Play Console upload (AAB replaces previous)
+version: 1.0.13+28  # Bump +N versionCode every Play Console upload (AAB replaces previous)
 
 environment:
   sdk: '^3.8.0'

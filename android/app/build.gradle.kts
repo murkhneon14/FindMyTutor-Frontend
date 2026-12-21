@@ -11,7 +11,7 @@ plugins {
 android {
     namespace = "com.findmytutor.app"
     // Explicit Play-ready API level (Policy target / compile parity). Keep >= Play requirements.
-    compileSdk = flutter.compileSdkVersion.coerceAtLeast(35)
+    compileSdk = flutter.compileSdkVersion.coerceAtLeast(36)
     ndkVersion = "27.0.12077973"
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
