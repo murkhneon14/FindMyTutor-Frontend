@@ -7,6 +7,7 @@ import 'dart:convert';
 import '../config/api.dart';
 import '../config/navigator_key.dart';
 import '../models/notification_item.dart';
+import '../screens/home/quick_request_screen.dart';
 import '../screens/subscription/subscription_screen.dart';
 import 'notification_storage_service.dart';
 import 'subscription_service.dart';
@@ -124,10 +125,12 @@ class FCMService {
       final title = message.notification!.title ?? 'New Message';
       final body = message.notification!.body ?? '';
       final chatId = message.data['chatId']?.toString();
+      final data = Map<String, dynamic>.from(message.data);
+      final notificationType = data['type']?.toString() ?? 'chat';
       _showLocalNotification(
         title: title,
         body: body,
-        payload: chatId,
+        payload: jsonEncode(data),
       );
       // Save to notification storage
       NotificationStorageService.addNotification(NotificationItem(
@@ -136,7 +139,9 @@ class FCMService {
         body: body,
         createdAt: DateTime.now(),
         chatId: chatId,
-        type: 'chat',
+        type: notificationType.startsWith('quick_request')
+            ? 'quick_request'
+            : 'chat',
       ));
     }
   }
@@ -179,6 +184,10 @@ class FCMService {
   /// Handle notification tap (from background)
   void _handleMessageTap(RemoteMessage message) async {
     print('🔔 Notification tapped: ${message.data}');
+    if (_isQuickRequestNotification(message.data)) {
+      await _openQuickRequestPanel(Map<String, dynamic>.from(message.data));
+      return;
+    }
     final chatId = message.data['chatId'];
     if (chatId != null && navigatorKey.currentContext != null) {
       // Check if user is premium before navigating
@@ -226,6 +235,17 @@ class FCMService {
   /// Handle local notification tap
   void _handleNotificationTap(String payload) async {
     print('🔔 Local notification tapped: $payload');
+    Map<String, dynamic> payloadData = <String, dynamic>{};
+    try {
+      final decoded = jsonDecode(payload);
+      if (decoded is Map) payloadData = Map<String, dynamic>.from(decoded);
+    } catch (_) {
+      // Older local notifications stored only the chat ID as their payload.
+    }
+    if (_isQuickRequestNotification(payloadData)) {
+      await _openQuickRequestPanel(payloadData);
+      return;
+    }
     if (navigatorKey.currentContext != null) {
       // Check if user is premium before navigating
       final subscriptionService = SubscriptionService();
@@ -267,6 +287,31 @@ class FCMService {
     } else {
       print('⚠️ No navigator context available');
     }
+  }
+
+  bool _isQuickRequestNotification(Map<String, dynamic> data) {
+    return data['type']?.toString().startsWith('quick_request') == true;
+  }
+
+  Future<void> _openQuickRequestPanel(Map<String, dynamic> data) async {
+    final context = navigatorKey.currentContext;
+    if (context == null) return;
+    final prefs = await SharedPreferences.getInstance();
+    final role = prefs.getString('user_role') ?? 'student';
+    final type = data['type']?.toString() ?? '';
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => QuickRequestScreen(
+          userRole: role,
+          initialTab: role == 'teacher' ? 0 : 0,
+          initialClassGrade: data['classGrade']?.toString(),
+          initialSubject: data['subject']?.toString(),
+          initialRequestId: type == 'quick_request_interest'
+              ? data['requestId']?.toString()
+              : null,
+        ),
+      ),
+    );
   }
 
   /// Handle pending initial message (called after app is fully initialized)

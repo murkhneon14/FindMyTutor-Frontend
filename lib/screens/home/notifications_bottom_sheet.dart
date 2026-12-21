@@ -8,6 +8,7 @@ import '../../services/chat_service.dart';
 import '../../services/notification_storage_service.dart';
 import '../chat_screen.dart';
 import '../subscription/subscription_screen.dart';
+import 'quick_request_screen.dart';
 import '../../services/subscription_service.dart';
 import 'main_navigation.dart';
 
@@ -52,7 +53,21 @@ class _NotificationsBottomSheetState extends State<NotificationsBottomSheet> {
   Future<void> _onNotificationTap(NotificationItem item) async {
     await NotificationStorageService.markAsRead(item.id);
     if (!mounted) return;
-    Navigator.of(context).pop();
+    final navigator = Navigator.of(context);
+    navigator.pop();
+
+    if (item.type == 'quick_request') {
+      final prefs = await SharedPreferences.getInstance();
+      final role = prefs.getString('user_role') ?? 'student';
+      if (navigator.mounted) {
+        navigator.push(
+          MaterialPageRoute(
+            builder: (_) => QuickRequestScreen(userRole: role),
+          ),
+        );
+      }
+      return;
+    }
 
     if (item.chatId != null) {
       final prefs = await SharedPreferences.getInstance();
@@ -193,7 +208,9 @@ class _NotificationsBottomSheetState extends State<NotificationsBottomSheet> {
                                       : Colors.grey[300])
                                   : AppTheme.primaryColor.withOpacity(0.2),
                               child: Icon(
-                                Icons.chat_bubble_outline,
+                                n.type == 'quick_request'
+                                    ? Icons.campaign_outlined
+                                    : Icons.chat_bubble_outline,
                                 color: n.isRead
                                     ? Colors.grey
                                     : AppTheme.primaryColor,

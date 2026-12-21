@@ -30,6 +30,7 @@ import 'study_shelf_books.dart';
 import 'study_book_reader_screen.dart';
 import 'study_newspaper_card.dart';
 import 'study_playlist_carousel.dart';
+import 'quick_request_screen.dart';
 
 class ExploreScreen extends StatefulWidget {
   const ExploreScreen({super.key});
@@ -407,6 +408,20 @@ class _ExploreScreenState extends State<ExploreScreen>
   Future<void> _loadPremiumStatus() async {
     final isPremium = await SubscriptionService().isPremiumUser();
     if (mounted) setState(() => _hasPremiumAccess = isPremium);
+  }
+
+  void _openQuickRequestPanel() {
+    final role = _userRole;
+    if (role == null) return;
+    Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => QuickRequestScreen(
+          userRole: role,
+          initialTab: role == 'teacher' ? 0 : 1,
+        ),
+      ),
+    );
   }
 
   void _openSearchTab() {
@@ -1734,6 +1749,25 @@ class _ExploreScreenState extends State<ExploreScreen>
                     ),
                   ),
                 ),
+                if (_userRole != null) ...[
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: _openQuickRequestPanel,
+                      icon: const Icon(Icons.bolt_rounded),
+                      label: Text(_userRole == 'teacher'
+                          ? 'Nearby student requests'
+                          : 'Post a quick request'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: _royalGold,
+                        foregroundColor: _royalNavy,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        textStyle: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 14),
                 if (_storedProfileCoordinates != null && _userRole != null)
                   LocationDriftBanner(
