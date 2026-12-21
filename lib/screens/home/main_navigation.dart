@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../config/theme.dart';
 import '../../services/global_notification_manager.dart';
 import '../../services/fcm_service.dart';
+import '../../services/app_update_service.dart';
 import 'explore_screen.dart';
 import 'messages_screen.dart';
 import 'account_screen.dart';
@@ -56,6 +57,9 @@ class _MainNavigationState extends State<MainNavigation>
           '🔔 MainNavigation: Initializing notification manager with context',
         );
         _notificationManager.initialize(context);
+
+        // Ask users on an older Play Store version to update.
+        AppUpdateService.checkForUpdate(context);
 
         // Handle pending initial message from terminated state
         // Wait a bit more to ensure navigator is fully ready
