@@ -165,128 +165,6 @@ class _TutorPaymentHubScreenState extends State<TutorPaymentHubScreen>
     );
   }
 
-  Future<void> _openRedeemAdDialog(int availableDays) async {
-    final titleController = TextEditingController();
-    final descController = TextEditingController();
-    final imageController = TextEditingController();
-    final linkController = TextEditingController();
-    final stateController = TextEditingController();
-    int days = availableDays.clamp(1, availableDays);
-
-    final submitted = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(20),
-          ),
-          title: const Text('Publish Free Ad Banner'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  'You have $availableDays free ad day(s) available.',
-                  style: const TextStyle(fontSize: 13),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: titleController,
-                  decoration: const InputDecoration(
-                    labelText: 'Ad Title *',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: stateController,
-                  decoration: const InputDecoration(
-                    labelText: 'Target State * (e.g. Delhi)',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: imageController,
-                  decoration: const InputDecoration(
-                    labelText: 'Banner Image URL *',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: descController,
-                  decoration: const InputDecoration(
-                    labelText: 'Description (optional)',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                TextField(
-                  controller: linkController,
-                  decoration: const InputDecoration(
-                    labelText: 'Link URL (optional)',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    const Text('Duration (days): '),
-                    const Spacer(),
-                    DropdownButton<int>(
-                      value: days,
-                      items: List.generate(
-                        availableDays,
-                        (i) => DropdownMenuItem(
-                          value: i + 1,
-                          child: Text('${i + 1} day(s)'),
-                        ),
-                      ),
-                      onChanged: (v) {
-                        if (v != null) setDialogState(() => days = v);
-                      },
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Cancel'),
-            ),
-            ElevatedButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: const Text('Publish Ad'),
-            ),
-          ],
-        ),
-      ),
-    );
-
-    if (submitted != true) return;
-    final res = await _tutorService.redeemFreeAd(
-      title: titleController.text.trim(),
-      description: descController.text.trim(),
-      imageUrl: imageController.text.trim(),
-      linkUrl: linkController.text.trim(),
-      state: stateController.text.trim(),
-      days: days,
-    );
-    if (!mounted) return;
-    _showSnack(
-      res['success'] == true
-          ? (res['message']?.toString() ?? 'Advertisement published!')
-          : (res['error']?.toString() ?? 'Failed to publish ad'),
-      isError: res['success'] != true,
-    );
-    if (res['success'] == true) {
-      _loadAll();
-    }
-  }
-
   void _showSnack(String msg, {bool isError = false}) {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -345,7 +223,6 @@ class _TutorPaymentHubScreenState extends State<TutorPaymentHubScreen>
     final account = _overview['account'] as Map<String, dynamic>? ?? {};
     final currentPlan = (account['subscriptionPlan'] ?? 'none').toString();
     final isPremium = account['isPremium'] == true;
-    final adCredits = (account['freeAdCreditsDays'] as num?)?.toInt() ?? 0;
     final expiresAt = account['subscriptionExpiresAt']?.toString();
     final recent = _overview['recentPayments'] as Map<String, dynamic>? ?? {};
     final boosts = (recent['boosts'] as List<dynamic>? ?? [])
@@ -423,33 +300,6 @@ class _TutorPaymentHubScreenState extends State<TutorPaymentHubScreen>
             ),
           ),
           const SizedBox(height: 16),
-          Card(
-            child: ListTile(
-              leading: const Icon(
-                Icons.campaign_outlined,
-                color: Colors.deepOrange,
-              ),
-              title: const Text('Free Advertisement Credits'),
-              subtitle: Text(
-                adCredits > 0
-                    ? '$adCredits day(s) ready to publish a platform banner'
-                    : 'Included with Growth (2 days) & Pro (7 days) plans',
-              ),
-              trailing: ElevatedButton(
-                onPressed: adCredits > 0
-                    ? () => _openRedeemAdDialog(adCredits)
-                    : () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) =>
-                              const SubscriptionScreen(initialPlanTier: 'growth'),
-                        ),
-                      ).then((_) => _loadAll()),
-                child: Text(adCredits > 0 ? 'Use Credits' : 'Upgrade'),
-              ),
-            ),
-          ),
-          const SizedBox(height: 20),
           Text(
             'Recent Boost Payments',
             style: Theme.of(context).textTheme.titleMedium,

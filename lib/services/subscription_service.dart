@@ -38,7 +38,6 @@ class SubscriptionService {
       'features': [
         'Advanced new student alerts within 20 km radius',
         'Receive relevant student leads through Quick Request Panel',
-        'Two days of free advertisement on the platform',
       ],
     },
     {
@@ -53,7 +52,6 @@ class SubscriptionService {
       'profileViewsVisible': true,
       'features': [
         'Advanced new student alerts within 50 km radius',
-        'One week of free advertisement on the platform',
         'Access to Quick Request Panel for one month',
         'View the number of people who viewed your profile',
       ],

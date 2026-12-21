@@ -18,7 +18,6 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   bool _isLoading = false;
   bool _isPremium = false;
   String _currentPlanTier = 'none';
-  int _freeAdCreditsDays = 0;
   SubscriptionModel? _subscription;
   String? _userId;
   List<Map<String, dynamic>> _plans = SubscriptionService.defaultPlans;
@@ -62,8 +61,6 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
               (status['subscriptionPlan'] ??
                       (_isPremium ? 'beginners' : 'none'))
                   .toString();
-          _freeAdCreditsDays =
-              (status['freeAdCreditsDays'] as num?)?.toInt() ?? 0;
           if (status['subscription'] != null) {
             _subscription = SubscriptionModel.fromJson(status['subscription']);
           }
@@ -316,17 +313,6 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
               'Valid until ${_formatDate(_subscription!.endDate)} (${_subscription!.daysRemaining} days left)',
               style: const TextStyle(color: Colors.white70, fontSize: 13),
             ),
-          if (_freeAdCreditsDays > 0) ...[
-            const SizedBox(height: 6),
-            Text(
-              'Free advertisement credits available: $_freeAdCreditsDays day(s)',
-              style: const TextStyle(
-                color: Colors.amberAccent,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ],
         ],
       ),
     );
@@ -338,6 +324,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     final price = plan['priceInr'];
     final features = (plan['features'] as List<dynamic>? ?? [])
         .map((e) => e.toString())
+        // Free advertisement credits were dropped from the plans; hide the
+        // line even if the server's plan list still includes it.
+        .where((f) => !f.toLowerCase().contains('advertisement'))
         .toList();
     final isSelected = _selectedTier == tier;
     final isCurrent = _isPremium && _currentPlanTier == tier;
