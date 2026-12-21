@@ -33,7 +33,11 @@ import 'study_playlist_carousel.dart';
 import 'quick_request_screen.dart';
 
 class ExploreScreen extends StatefulWidget {
-  const ExploreScreen({super.key});
+  const ExploreScreen({super.key, this.onOpenQuickRequests});
+
+  /// Switches to the Quick Request tab in the nav bar. When null (Explore
+  /// shown on its own), the panel opens as a separate screen instead.
+  final void Function(String role)? onOpenQuickRequests;
 
   @override
   State<ExploreScreen> createState() => _ExploreScreenState();
@@ -413,6 +417,11 @@ class _ExploreScreenState extends State<ExploreScreen>
   void _openQuickRequestPanel() {
     final role = _userRole;
     if (role == null) return;
+    final openTab = widget.onOpenQuickRequests;
+    if (openTab != null) {
+      openTab(role);
+      return;
+    }
     Navigator.push<void>(
       context,
       MaterialPageRoute(

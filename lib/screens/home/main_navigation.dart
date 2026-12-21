@@ -1,5 +1,6 @@
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -79,12 +80,13 @@ class _MainNavigationState extends State<MainNavigation>
   void dispose() {
     _pageController.dispose();
     _pageFade.dispose();
+    _quickRequestOpen.dispose();
     super.dispose();
   }
 
   late final List<Widget> _screens = [
     const MessagesScreen(),
-    const ExploreScreen(),
+    ExploreScreen(onOpenQuickRequests: _openQuickRequests),
     // Spaces is hidden for now. To bring it back, restore this entry (and its
     // import and nav item) in place of the Quick Request tab:
     // SpacesScreen(
@@ -93,9 +95,27 @@ class _MainNavigationState extends State<MainNavigation>
     //   },
     //   onOpenMessages: () => _goToTab(0),
     // ),
-    const _QuickRequestTab(),
+    _QuickRequestTab(
+      requests: _quickRequestOpen,
+      onOpenAccount: () => _goToTab(3),
+    ),
     const AccountScreen(),
   ];
+
+  /// Each Explore tap bumps the serial so a repeat tap still reaches the tab.
+  final ValueNotifier<QuickRequestOpen?> _quickRequestOpen =
+      ValueNotifier<QuickRequestOpen?>(null);
+
+  /// Explore's quick request button: jump to the Quick Request tab, on the
+  /// section that fits the role (teachers: nearby requests, students: post).
+  void _openQuickRequests(String role) {
+    _quickRequestOpen.value = QuickRequestOpen(
+      role: role,
+      innerTab: role == 'teacher' ? 0 : 1,
+      serial: (_quickRequestOpen.value?.serial ?? 0) + 1,
+    );
+    _goToTab(2);
+  }
 
   /// Shared-axis switch for every tab tap: the old page fades out drifting
   /// away, the new one fades in drifting into place from the side of the tab
@@ -342,7 +362,10 @@ class _MainNavigationState extends State<MainNavigation>
 /// Quick Request Panel as a nav tab. The panel needs the user's role up front
 /// (it decides the teacher vs student tabs), so read it before building.
 class _QuickRequestTab extends StatefulWidget {
-  const _QuickRequestTab();
+  const _QuickRequestTab({required this.requests, required this.onOpenAccount});
+
+  final ValueListenable<QuickRequestOpen?> requests;
+  final VoidCallback onOpenAccount;
 
   @override
   State<_QuickRequestTab> createState() => _QuickRequestTabState();
@@ -359,14 +382,32 @@ class _QuickRequestTabState extends State<_QuickRequestTab>
   @override
   void initState() {
     super.initState();
+    widget.requests.addListener(_onOpenRequest);
     _loadRole();
+  }
+
+  @override
+  void dispose() {
+    widget.requests.removeListener(_onOpenRequest);
+    super.dispose();
+  }
+
+  // Explore already knows the role; use it if prefs had none when we loaded.
+  void _onOpenRequest() {
+    final role = widget.requests.value?.role;
+    if (role != null && role != _role && mounted) {
+      setState(() {
+        _role = role;
+        _loaded = true;
+      });
+    }
   }
 
   Future<void> _loadRole() async {
     final prefs = await SharedPreferences.getInstance();
     if (!mounted) return;
     setState(() {
-      _role = prefs.getString('user_role');
+      _role ??= prefs.getString('user_role');
       _loaded = true;
     });
   }
@@ -386,7 +427,10 @@ class _QuickRequestTabState extends State<_QuickRequestTab>
     return QuickRequestScreen(
       key: ValueKey(role),
       userRole: role,
-      initialTab: role == 'teacher' ? 0 : 1,
+      initialTab: widget.requests.value?.innerTab ?? (role == 'teacher' ? 0 : 1),
+      embedded: true,
+      openRequests: widget.requests,
+      onOpenAccount: widget.onOpenAccount,
     );
   }
 }

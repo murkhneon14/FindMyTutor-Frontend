@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
@@ -11,12 +12,36 @@ import '../../services/quick_request_service.dart';
 import '../chat_screen.dart';
 import '../subscription/subscription_screen.dart';
 
+/// A request (from Explore) to show the Quick Request tab on a given section.
+/// [serial] changes on every tap so repeating the same tap still notifies.
+class QuickRequestOpen {
+  const QuickRequestOpen({
+    required this.role,
+    required this.innerTab,
+    required this.serial,
+  });
+
+  final String role;
+  final int innerTab;
+  final int serial;
+}
+
 class QuickRequestScreen extends StatefulWidget {
   final String userRole;
   final int initialTab;
   final String? initialClassGrade;
   final String? initialSubject;
   final String? initialRequestId;
+
+  /// True when shown as a nav bar tab: no back button, and lists leave room
+  /// for the floating nav bar.
+  final bool embedded;
+
+  /// Lets the nav bar switch this panel to a section (Explore's button).
+  final ValueListenable<QuickRequestOpen?>? openRequests;
+
+  /// Opens the Account tab (for teacher verification).
+  final VoidCallback? onOpenAccount;
 
   const QuickRequestScreen({
     super.key,
@@ -25,6 +50,9 @@ class QuickRequestScreen extends StatefulWidget {
     this.initialClassGrade,
     this.initialSubject,
     this.initialRequestId,
+    this.embedded = false,
+    this.openRequests,
+    this.onOpenAccount,
   });
 
   @override
@@ -115,11 +143,29 @@ class _QuickRequestScreenState extends State<QuickRequestScreen>
     _highlightRequestId = widget.initialRequestId;
     _filterClassGrade = widget.initialClassGrade;
     _filterSubject = widget.initialSubject;
+    widget.openRequests?.addListener(_onOpenRequest);
     _loadData();
   }
 
+  void _onOpenRequest() {
+    final request = widget.openRequests?.value;
+    if (request == null || !mounted) return;
+    _tabController.animateTo(request.innerTab.clamp(0, _tabCount - 1).toInt());
+    _loadData(showLoading: false);
+  }
+
+  /// Extra space under scrolling lists so the floating nav bar never covers
+  /// the last item.
+  EdgeInsets _listPadding(double value) => EdgeInsets.fromLTRB(
+        value,
+        value,
+        value,
+        value + (widget.embedded ? 96 : 0),
+      );
+
   @override
   void dispose() {
+    widget.openRequests?.removeListener(_onOpenRequest);
     _tabController.dispose();
     _minBudgetController.dispose();
     _maxBudgetController.dispose();
@@ -475,23 +521,94 @@ class _QuickRequestScreenState extends State<QuickRequestScreen>
             Tab(text: 'Alerts'),
           ];
     final unread = _alerts.where((alert) => alert.readAt == null).length;
+    final scheme = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final subtitle = _isTeacher
+        ? 'Students near you looking for a tutor'
+        : 'Tell nearby tutors what you need';
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Quick Request Panel'),
+        automaticallyImplyLeading: !widget.embedded,
+        // Explore uses light status bar icons; switch to dark ones here so
+        // they stay visible on this light header.
+        systemOverlayStyle:
+            isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+        toolbarHeight: 72,
+        titleSpacing: widget.embedded ? 20 : null,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.bolt_rounded,
+                    color: AppTheme.primaryColor, size: 24),
+                const SizedBox(width: 6),
+                const Text(
+                  'Quick Requests',
+                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+                ),
+              ],
+            ),
+            const SizedBox(height: 2),
+            Text(
+              subtitle,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color: isDark
+                    ? AppTheme.darkTextSecondary
+                    : AppTheme.textSecondary,
+              ),
+            ),
+          ],
+        ),
         actions: [
           IconButton(
             tooltip: 'Refresh',
             onPressed: () => _loadData(),
             icon: const Icon(Icons.refresh_rounded),
           ),
+          const SizedBox(width: 6),
         ],
-        bottom: TabBar(
-          controller: _tabController,
-          isScrollable: true,
-          tabs: [
-            ...tabs.take(tabs.length - 1),
-            Tab(text: unread == 0 ? 'Alerts' : 'Alerts ($unread)'),
-          ],
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(56),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+            child: Container(
+              height: 42,
+              padding: const EdgeInsets.all(4),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? Colors.white.withOpacity(0.08)
+                    : AppTheme.primaryColor.withOpacity(0.08),
+                borderRadius: BorderRadius.circular(21),
+              ),
+              child: TabBar(
+                controller: _tabController,
+                dividerColor: Colors.transparent,
+                indicatorSize: TabBarIndicatorSize.tab,
+                indicator: BoxDecoration(
+                  color: AppTheme.primaryColor,
+                  borderRadius: BorderRadius.circular(17),
+                ),
+                labelColor: Colors.white,
+                unselectedLabelColor: isDark
+                    ? AppTheme.darkTextSecondary
+                    : scheme.onSurface.withOpacity(0.7),
+                labelStyle: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                ),
+                splashBorderRadius: BorderRadius.circular(17),
+                tabs: [
+                  ...tabs.take(tabs.length - 1),
+                  Tab(text: unread == 0 ? 'Alerts' : 'Alerts ($unread)'),
+                ],
+              ),
+            ),
+          ),
         ),
       ),
       body: TabBarView(
@@ -510,7 +627,7 @@ class _QuickRequestScreenState extends State<QuickRequestScreen>
     return Form(
       key: _formKey,
       child: ListView(
-        padding: const EdgeInsets.all(18),
+        padding: _listPadding(18),
         children: [
           _sectionIntro(
             'Tell tutors what you need',
@@ -753,7 +870,7 @@ class _QuickRequestScreenState extends State<QuickRequestScreen>
         onRefresh: () => _loadData(showLoading: false),
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.all(24),
+          padding: _listPadding(24),
           children: [
             const SizedBox(height: 70),
             Icon(Icons.post_add_rounded, size: 58, color: AppTheme.primaryColor.withOpacity(.6)),
@@ -777,7 +894,7 @@ class _QuickRequestScreenState extends State<QuickRequestScreen>
       onRefresh: () => _loadData(showLoading: false),
       child: ListView.separated(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(14),
+        padding: _listPadding(14),
         itemCount: _myRequests.length,
         separatorBuilder: (_, __) => const SizedBox(height: 10),
         itemBuilder: (context, index) => _parentRequestCard(_myRequests[index]),
@@ -892,11 +1009,7 @@ class _QuickRequestScreenState extends State<QuickRequestScreen>
 
   Widget _buildTeacherFeed() {
     if (_needsVerification) {
-      return _emptyState(
-        icon: Icons.verified_user_outlined,
-        title: 'Teacher verification required',
-        message: 'Nearby student requests are available to verified teachers. Complete verification from your Account screen.',
-      );
+      return _verificationRequired();
     }
     if (_loading && _leads.isEmpty) return const Center(child: CircularProgressIndicator());
     if (_error != null && _leads.isEmpty) return _errorView(_error!);
@@ -905,7 +1018,7 @@ class _QuickRequestScreenState extends State<QuickRequestScreen>
         onRefresh: () => _loadData(showLoading: false),
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.all(24),
+          padding: _listPadding(24),
           children: [
             const SizedBox(height: 75),
             Icon(Icons.search_rounded, size: 58, color: AppTheme.primaryColor.withOpacity(.6)),
@@ -931,7 +1044,7 @@ class _QuickRequestScreenState extends State<QuickRequestScreen>
       onRefresh: () => _loadData(showLoading: false),
       child: ListView(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(14),
+        padding: _listPadding(14),
         children: [
           if (_filterClassGrade != null || _filterSubject != null)
             Align(
@@ -1028,7 +1141,7 @@ class _QuickRequestScreenState extends State<QuickRequestScreen>
         onRefresh: () => _loadData(showLoading: false),
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.all(24),
+          padding: _listPadding(24),
           children: const [
             SizedBox(height: 90),
             Icon(Icons.notifications_none_rounded, size: 56, color: Colors.grey),
@@ -1044,7 +1157,7 @@ class _QuickRequestScreenState extends State<QuickRequestScreen>
       onRefresh: () => _loadData(showLoading: false),
       child: ListView.separated(
         physics: const AlwaysScrollableScrollPhysics(),
-        padding: const EdgeInsets.all(12),
+        padding: _listPadding(12),
         itemCount: _alerts.length,
         separatorBuilder: (_, __) => const SizedBox(height: 6),
         itemBuilder: (context, index) {
@@ -1130,21 +1243,107 @@ class _QuickRequestScreenState extends State<QuickRequestScreen>
     );
   }
 
-  Widget _emptyState({required IconData icon, required String title, required String message}) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(26),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+  /// Shown to teachers who aren't verified yet: what they're missing, how the
+  /// feed works once verified, and a direct way to the Account tab.
+  Widget _verificationRequired() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final secondary =
+        isDark ? AppTheme.darkTextSecondary : AppTheme.textSecondary;
+    Widget step(IconData icon, String text) => Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Icon(icon, size: 56, color: AppTheme.primaryColor.withOpacity(.65)),
-              const SizedBox(height: 14),
-              Text(title, textAlign: TextAlign.center, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
-              const SizedBox(height: 8),
-              Text(message, textAlign: TextAlign.center),
+              Icon(icon, size: 20, color: AppTheme.primaryColor),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(text, style: TextStyle(color: secondary, height: 1.35)),
+              ),
             ],
           ),
-        ),
-      );
+        );
+
+    return RefreshIndicator(
+      onRefresh: () => _loadData(showLoading: false),
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: _listPadding(20),
+        children: [
+          const SizedBox(height: 24),
+          Center(
+            child: Container(
+              width: 84,
+              height: 84,
+              decoration: BoxDecoration(
+                color: AppTheme.primaryColor.withOpacity(0.10),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(Icons.verified_user_rounded,
+                  size: 42, color: AppTheme.primaryColor),
+            ),
+          ),
+          const SizedBox(height: 18),
+          Text(
+            'Get verified to see requests',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w800,
+              color: isDark ? AppTheme.darkTextPrimary : AppTheme.textPrimary,
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'Students nearby post what they need here. Only verified teachers can see and reply to them.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: secondary, height: 1.4),
+          ),
+          const SizedBox(height: 20),
+          Container(
+            padding: const EdgeInsets.fromLTRB(16, 6, 16, 16),
+            decoration: BoxDecoration(
+              color: Theme.of(context).cardColor,
+              borderRadius: BorderRadius.circular(18),
+              border: Border.all(
+                color: isDark
+                    ? Colors.white.withOpacity(0.08)
+                    : Colors.black.withOpacity(0.06),
+              ),
+            ),
+            child: Column(
+              children: [
+                step(Icons.badge_outlined,
+                    'Finish teacher verification from your Account.'),
+                step(Icons.campaign_outlined,
+                    'You\'ll be alerted when a student near you posts a matching request.'),
+                step(Icons.chat_bubble_outline_rounded,
+                    'Send interest or message the parent straight away.'),
+              ],
+            ),
+          ),
+          const SizedBox(height: 22),
+          if (widget.onOpenAccount != null)
+            FilledButton.icon(
+              onPressed: widget.onOpenAccount,
+              icon: const Icon(Icons.arrow_forward_rounded),
+              label: const Text('Go to Account to verify'),
+              style: FilledButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                ),
+              ),
+            ),
+          const SizedBox(height: 8),
+          TextButton.icon(
+            onPressed: () => _loadData(),
+            icon: const Icon(Icons.refresh_rounded, size: 18),
+            label: const Text('Already verified? Check again'),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _errorView(String message) => Center(
         child: Padding(
