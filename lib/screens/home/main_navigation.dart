@@ -3,18 +3,21 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../config/theme.dart';
 import '../../services/global_notification_manager.dart';
 import '../../services/fcm_service.dart';
 import 'explore_screen.dart';
 import 'messages_screen.dart';
 import 'account_screen.dart';
-import 'spaces_screen.dart';
+import 'quick_request_screen.dart';
+// Spaces is hidden from the nav bar for now; see _screens below.
+// import 'spaces_screen.dart';
 
 class MainNavigation extends StatefulWidget {
   const MainNavigation({super.key, this.initialIndex = 1});
 
-  final int initialIndex; // 0=Messages, 1=Explore, 2=Spaces, 3=Account
+  final int initialIndex; // 0=Messages, 1=Explore, 2=Quick Request, 3=Account
 
   @override
   State<MainNavigation> createState() => _MainNavigationState();
@@ -82,12 +85,15 @@ class _MainNavigationState extends State<MainNavigation>
   late final List<Widget> _screens = [
     const MessagesScreen(),
     const ExploreScreen(),
-    SpacesScreen(
-      onEditingChanged: (editing) {
-        if (mounted) setState(() => _spacesEditing = editing);
-      },
-      onOpenMessages: () => _goToTab(0),
-    ),
+    // Spaces is hidden for now. To bring it back, restore this entry (and its
+    // import and nav item) in place of the Quick Request tab:
+    // SpacesScreen(
+    //   onEditingChanged: (editing) {
+    //     if (mounted) setState(() => _spacesEditing = editing);
+    //   },
+    //   onOpenMessages: () => _goToTab(0),
+    // ),
+    const _QuickRequestTab(),
     const AccountScreen(),
   ];
 
@@ -178,11 +184,9 @@ class _MainNavigationState extends State<MainNavigation>
       'Messages',
     ),
     (Icons.explore_outlined, Icons.explore, 'Explore'),
-    (
-      Icons.auto_awesome_mosaic_outlined,
-      Icons.auto_awesome_mosaic_rounded,
-      'Spaces',
-    ),
+    // Spaces (hidden for now): Icons.auto_awesome_mosaic_outlined /
+    // Icons.auto_awesome_mosaic_rounded.
+    (Icons.bolt_outlined, Icons.bolt_rounded, 'Quick Request'),
     (Icons.person_outline_rounded, Icons.person_rounded, 'Account'),
   ];
 
@@ -331,6 +335,58 @@ class _MainNavigationState extends State<MainNavigation>
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Quick Request Panel as a nav tab. The panel needs the user's role up front
+/// (it decides the teacher vs student tabs), so read it before building.
+class _QuickRequestTab extends StatefulWidget {
+  const _QuickRequestTab();
+
+  @override
+  State<_QuickRequestTab> createState() => _QuickRequestTabState();
+}
+
+class _QuickRequestTabState extends State<_QuickRequestTab>
+    with AutomaticKeepAliveClientMixin {
+  String? _role;
+  bool _loaded = false;
+
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadRole();
+  }
+
+  Future<void> _loadRole() async {
+    final prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    setState(() {
+      _role = prefs.getString('user_role');
+      _loaded = true;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    if (!_loaded) {
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+    final role = _role;
+    if (role == null) {
+      return const Scaffold(
+        body: Center(child: Text('Sign in to use Quick Requests.')),
+      );
+    }
+    return QuickRequestScreen(
+      key: ValueKey(role),
+      userRole: role,
+      initialTab: role == 'teacher' ? 0 : 1,
     );
   }
 }
