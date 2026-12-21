@@ -521,101 +521,89 @@ class _QuickRequestScreenState extends State<QuickRequestScreen>
             Tab(text: 'Alerts'),
           ];
     final unread = _alerts.where((alert) => alert.readAt == null).length;
-    final scheme = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final subtitle = _isTeacher
-        ? 'Students near you looking for a tutor'
-        : 'Tell nearby tutors what you need';
-    return Scaffold(
-      appBar: AppBar(
-        automaticallyImplyLeading: !widget.embedded,
-        // Explore uses light status bar icons; switch to dark ones here so
-        // they stay visible on this light header.
-        systemOverlayStyle:
-            isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
-        toolbarHeight: 72,
-        titleSpacing: widget.embedded ? 20 : null,
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.bolt_rounded,
-                    color: AppTheme.primaryColor, size: 24),
-                const SizedBox(width: 6),
-                const Text(
-                  'Quick Requests',
-                  style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+    final tabLabels = <Widget>[
+      ...tabs.take(tabs.length - 1),
+      Tab(text: unread == 0 ? 'Alerts' : 'Alerts ($unread)'),
+    ];
+    // Same header as Messages and My Profile: plain theme title on the page
+    // background with a primary-colored action on the right.
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: isDark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark,
+      child: Scaffold(
+        body: SafeArea(
+          bottom: false,
+          child: Column(
+            children: [
+              Padding(
+                padding: EdgeInsets.fromLTRB(
+                    widget.embedded ? 20 : 8, 20, 20, 12),
+                child: Row(
+                  children: [
+                    if (!widget.embedded) const BackButton(),
+                    Expanded(
+                      child: Text(
+                        'Quick Requests',
+                        style: Theme.of(context).textTheme.displayMedium,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Refresh',
+                      icon: const Icon(Icons.refresh),
+                      onPressed: () => _loadData(),
+                      color: AppTheme.primaryColor,
+                    ),
+                  ],
                 ),
-              ],
-            ),
-            const SizedBox(height: 2),
-            Text(
-              subtitle,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-                color: isDark
-                    ? AppTheme.darkTextSecondary
-                    : AppTheme.textSecondary,
               ),
-            ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Refresh',
-            onPressed: () => _loadData(),
-            icon: const Icon(Icons.refresh_rounded),
-          ),
-          const SizedBox(width: 6),
-        ],
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(56),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-            child: Container(
-              height: 42,
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                color: isDark
-                    ? Colors.white.withOpacity(0.08)
-                    : AppTheme.primaryColor.withOpacity(0.08),
-                borderRadius: BorderRadius.circular(21),
-              ),
-              child: TabBar(
-                controller: _tabController,
-                dividerColor: Colors.transparent,
-                indicatorSize: TabBarIndicatorSize.tab,
-                indicator: BoxDecoration(
-                  color: AppTheme.primaryColor,
-                  borderRadius: BorderRadius.circular(17),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Container(
+                  height: 44,
+                  padding: const EdgeInsets.all(4),
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).cardColor,
+                    borderRadius: BorderRadius.circular(16),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(isDark ? 0.3 : 0.05),
+                        blurRadius: 10,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: TabBar(
+                    controller: _tabController,
+                    dividerColor: Colors.transparent,
+                    indicatorSize: TabBarIndicatorSize.tab,
+                    indicator: BoxDecoration(
+                      color: AppTheme.primaryColor.withOpacity(0.12),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    labelColor: AppTheme.primaryColor,
+                    unselectedLabelColor: isDark
+                        ? AppTheme.darkTextSecondary
+                        : AppTheme.textSecondary,
+                    labelStyle: Theme.of(context).textTheme.titleSmall,
+                    unselectedLabelStyle:
+                        Theme.of(context).textTheme.titleSmall,
+                    splashBorderRadius: BorderRadius.circular(12),
+                    tabs: tabLabels,
+                  ),
                 ),
-                labelColor: Colors.white,
-                unselectedLabelColor: isDark
-                    ? AppTheme.darkTextSecondary
-                    : scheme.onSurface.withOpacity(0.7),
-                labelStyle: const TextStyle(
-                  fontSize: 13.5,
-                  fontWeight: FontWeight.w700,
-                ),
-                splashBorderRadius: BorderRadius.circular(17),
-                tabs: [
-                  ...tabs.take(tabs.length - 1),
-                  Tab(text: unread == 0 ? 'Alerts' : 'Alerts ($unread)'),
-                ],
               ),
-            ),
+              Expanded(
+                child: TabBarView(
+                  controller: _tabController,
+                  children: _isTeacher
+                      ? [_buildTeacherFeed(), _buildAlerts()]
+                      : [_buildMyRequests(), _buildRequestForm(), _buildAlerts()],
+                ),
+              ),
+            ],
           ),
         ),
-      ),
-      body: TabBarView(
-        controller: _tabController,
-        children: _isTeacher
-            ? [_buildTeacherFeed(), _buildAlerts()]
-            : [_buildMyRequests(), _buildRequestForm(), _buildAlerts()],
       ),
     );
   }
@@ -1286,11 +1274,7 @@ class _QuickRequestScreenState extends State<QuickRequestScreen>
           Text(
             'Get verified to see requests',
             textAlign: TextAlign.center,
-            style: TextStyle(
-              fontSize: 20,
-              fontWeight: FontWeight.w800,
-              color: isDark ? AppTheme.darkTextPrimary : AppTheme.textPrimary,
-            ),
+            style: Theme.of(context).textTheme.titleLarge,
           ),
           const SizedBox(height: 6),
           Text(
