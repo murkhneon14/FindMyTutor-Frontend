@@ -18,6 +18,7 @@ import '../../services/subscription_service.dart';
 import '../../models/subscription_model.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'teacher_verification_screen.dart';
+import 'tutor_payment_hub_screen.dart';
 
 class AccountScreen extends StatefulWidget {
   const AccountScreen({super.key});
@@ -200,9 +201,10 @@ class _AccountScreenState extends State<AccountScreen>
                           children: [
                             Icon(Icons.verified, color: Colors.amber[300], size: 16),
                             const SizedBox(width: 4),
-                            const Text(
-                              'PREMIUM ACTIVE',
-                              style: TextStyle(
+                            Text(
+                              _subscription?.displayPlanName.toUpperCase() ??
+                                  'PREMIUM ACTIVE',
+                              style: const TextStyle(
                                 color: Colors.white,
                                 fontSize: 12,
                                 fontWeight: FontWeight.bold,
@@ -526,8 +528,44 @@ class _AccountScreenState extends State<AccountScreen>
               isPremium: true,
             ),
             const SizedBox(height: 12),
-            // Teacher verification — only shown to teachers
-            if (_user != null && _user!['role'] == 'teacher')
+            // Teacher-only sections: Verification + Payment Hub, Boost & Perks
+            if (_user != null && _user!['role'] == 'teacher') ...[
+              _buildMenuItem(
+                Icons.account_balance_wallet_outlined,
+                'Tutor Payments & Billing',
+                'Plans (₹49/₹99/₹149), Razorpay & Ad Credits',
+                () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) =>
+                        const TutorPaymentHubScreen(initialTab: 0),
+                  ),
+                ).then((_) => _bootstrap()),
+              ),
+              _buildMenuItem(
+                Icons.rocket_launch_outlined,
+                'Boost My Profile',
+                'Get highlighted in search at ₹55/km/day',
+                () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) =>
+                        const TutorPaymentHubScreen(initialTab: 1),
+                  ),
+                ).then((_) => _bootstrap()),
+              ),
+              _buildMenuItem(
+                Icons.notifications_active_outlined,
+                'Student Alerts & Profile Views',
+                'Nearby student alerts (20/50 km) & view count',
+                () => Navigator.push(
+                  context,
+                  MaterialPageRoute(
+                    builder: (context) =>
+                        const TutorPaymentHubScreen(initialTab: 2),
+                  ),
+                ).then((_) => _bootstrap()),
+              ),
               _buildMenuItem(
                 Icons.verified_user_outlined,
                 'Teacher Verification',
@@ -539,6 +577,7 @@ class _AccountScreenState extends State<AccountScreen>
                   ),
                 ).then((_) => _bootstrap()),
               ),
+            ],
             _buildMenuItem(
               Icons.help_outline,
               'FAQ',
@@ -809,7 +848,7 @@ class _AccountScreenState extends State<AccountScreen>
                             mainAxisAlignment: MainAxisAlignment.spaceBetween,
                             children: [
                               const Text(
-                                '₹49/month',
+                                'Plans from ₹49/mo',
                                 style: TextStyle(
                                   color: Colors.white,
                                   fontSize: 18,
@@ -1062,19 +1101,19 @@ class _AccountScreenState extends State<AccountScreen>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Unlock premium features:',
+              'Choose a plan that fits your goals:',
               style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
             ),
             const SizedBox(height: 16),
-            _buildPremiumFeature('✨ Unlimited tutor searches'),
-            _buildPremiumFeature('💬 Priority chat support'),
-            _buildPremiumFeature('🔔 Instant notifications'),
+            _buildPremiumFeature('🚀 Beginners (₹49): Quick Request leads'),
+            _buildPremiumFeature('📈 Growth (₹99): 20 km Student Alerts + 2d Ad'),
+            _buildPremiumFeature('👑 Pro (₹149): 50 km Alerts + 7d Ad + Views'),
             const SizedBox(height: 16),
             Center(
               child: Column(
                 children: [
                   Text(
-                    'Premium Plan',
+                    'Subscription Tiers',
                     style: TextStyle(
                       fontWeight: FontWeight.w500,
                       fontSize: 14,
@@ -1083,10 +1122,10 @@ class _AccountScreenState extends State<AccountScreen>
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    '₹49/month',
+                    'From ₹49/month',
                     style: TextStyle(
                       fontWeight: FontWeight.bold,
-                      fontSize: 28,
+                      fontSize: 26,
                       color: AppTheme.primaryColor,
                     ),
                   ),

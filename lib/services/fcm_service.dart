@@ -8,6 +8,7 @@ import '../config/api.dart';
 import '../config/navigator_key.dart';
 import '../models/notification_item.dart';
 import '../screens/home/quick_request_screen.dart';
+import '../screens/home/tutor_payment_hub_screen.dart';
 import '../screens/subscription/subscription_screen.dart';
 import 'notification_storage_service.dart';
 import 'subscription_service.dart';
@@ -188,6 +189,10 @@ class FCMService {
       await _openQuickRequestPanel(Map<String, dynamic>.from(message.data));
       return;
     }
+    if (message.data['type']?.toString() == 'new_student_alert') {
+      _openTutorStudentAlerts();
+      return;
+    }
     final chatId = message.data['chatId'];
     if (chatId != null && navigatorKey.currentContext != null) {
       // Check if user is premium before navigating
@@ -246,6 +251,10 @@ class FCMService {
       await _openQuickRequestPanel(payloadData);
       return;
     }
+    if (payloadData['type']?.toString() == 'new_student_alert') {
+      _openTutorStudentAlerts();
+      return;
+    }
     if (navigatorKey.currentContext != null) {
       // Check if user is premium before navigating
       final subscriptionService = SubscriptionService();
@@ -291,6 +300,16 @@ class FCMService {
 
   bool _isQuickRequestNotification(Map<String, dynamic> data) {
     return data['type']?.toString().startsWith('quick_request') == true;
+  }
+
+  void _openTutorStudentAlerts() {
+    final context = navigatorKey.currentContext;
+    if (context == null) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => const TutorPaymentHubScreen(initialTab: 2),
+      ),
+    );
   }
 
   Future<void> _openQuickRequestPanel(Map<String, dynamic> data) async {

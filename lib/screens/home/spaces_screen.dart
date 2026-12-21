@@ -2855,7 +2855,10 @@ class _SpacesScreenState extends State<SpacesScreen>
   );
 
   Future<void> _showBoostPaywall() async {
-    var selectedPlan = 0;
+    var selectedRadiusKm = 1;
+    var selectedDays = 1;
+    const pricePerKmPerDay = 55;
+    const allowedRadii = [1, 2, 3, 5, 10];
     var processing = false;
     final statusResult = await BoostService().getStatus();
     final activeBoost = statusResult['success'] == true
@@ -2868,332 +2871,286 @@ class _SpacesScreenState extends State<SpacesScreen>
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (sheetContext) => StatefulBuilder(
-        builder: (context, setSheetState) => SafeArea(
-          top: false,
-          child: Container(
-            padding: EdgeInsets.fromLTRB(
-              22,
-              12,
-              22,
-              22 + MediaQuery.viewInsetsOf(context).bottom,
-            ),
-            decoration: const BoxDecoration(
-              color: Color(0xFFF8F7F2),
-              borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Center(
-                  child: Container(
-                    width: 42,
-                    height: 5,
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFCAC9C2),
-                      borderRadius: BorderRadius.circular(5),
+        builder: (context, setSheetState) {
+          final totalPrice = selectedRadiusKm * selectedDays * pricePerKmPerDay;
+          return SafeArea(
+            top: false,
+            child: Container(
+              padding: EdgeInsets.fromLTRB(
+                22,
+                12,
+                22,
+                22 + MediaQuery.viewInsetsOf(context).bottom,
+              ),
+              decoration: const BoxDecoration(
+                color: Color(0xFFF8F7F2),
+                borderRadius: BorderRadius.vertical(top: Radius.circular(30)),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 42,
+                      height: 5,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFCAC9C2),
+                        borderRadius: BorderRadius.circular(5),
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 24),
-                Row(
-                  children: [
+                  const SizedBox(height: 20),
+                  Row(
+                    children: [
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFE7AA),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: const Icon(
+                          Icons.rocket_launch_rounded,
+                          color: Color(0xFF865A0B),
+                        ),
+                      ),
+                      const SizedBox(width: 13),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Boost My Profile',
+                              style: GoogleFonts.fredoka(
+                                color: const Color(0xFF20352C),
+                                fontWeight: FontWeight.w600,
+                                fontSize: 22,
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            const Text(
+                              '₹55 per km per day • Separate from Premium',
+                              style: TextStyle(
+                                color: Color(0xFF68736E),
+                                fontSize: 13,
+                                height: 1.3,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => Navigator.pop(sheetContext),
+                        icon: const Icon(Icons.close_rounded),
+                        color: const Color(0xFF526059),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  if (activeBoost != null) ...[
                     Container(
-                      width: 48,
-                      height: 48,
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(14),
+                      margin: const EdgeInsets.only(bottom: 16),
                       decoration: BoxDecoration(
-                        color: const Color(0xFFFFE7AA),
+                        color: const Color(0xFFE9F5DE),
                         borderRadius: BorderRadius.circular(16),
-                      ),
-                      child: const Icon(
-                        Icons.rocket_launch_rounded,
-                        color: Color(0xFF865A0B),
-                      ),
-                    ),
-                    const SizedBox(width: 13),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Give your Space a boost',
-                            style: GoogleFonts.fredoka(
-                              color: const Color(0xFF20352C),
-                              fontWeight: FontWeight.w600,
-                              fontSize: 22,
-                            ),
-                          ),
-                          const SizedBox(height: 3),
-                          const Text(
-                            'Get featured at the top of Explore and Spaces.',
-                            style: TextStyle(
-                              color: Color(0xFF68736E),
-                              fontSize: 13,
-                              height: 1.3,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    IconButton(
-                      onPressed: () => Navigator.pop(sheetContext),
-                      icon: const Icon(Icons.close_rounded),
-                      color: const Color(0xFF526059),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 22),
-                if (activeBoost != null) ...[
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.all(14),
-                    margin: const EdgeInsets.only(bottom: 16),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFFE9F5DE),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(color: const Color(0xFF9AC98D)),
-                    ),
-                    child: Text(
-                      'Your profile is currently boosted (${activeBoost['radiusKm']} km radius) until ${activeBoost['expiresAt'].toString().split('T').first}.',
-                      style: const TextStyle(
-                        color: Color(0xFF214A27),
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                ],
-                _boostPlanCard(
-                  selected: selectedPlan == 0,
-                  title: '7 days',
-                  price: '₹49',
-                  detail: 'A week in the spotlight',
-                  badge: 'QUICK BOOST',
-                  onTap: () => setSheetState(() => selectedPlan = 0),
-                ),
-                const SizedBox(height: 11),
-                _boostPlanCard(
-                  selected: selectedPlan == 1,
-                  title: '1 month',
-                  price: '₹249',
-                  detail: 'Stay visible for a full month',
-                  badge: 'BEST VALUE',
-                  onTap: () => setSheetState(() => selectedPlan = 1),
-                ),
-                const SizedBox(height: 16),
-                SizedBox(
-                  width: double.infinity,
-                  child: FilledButton.icon(
-                    onPressed: (processing || activeBoost != null)
-                        ? null
-                        : () async {
-                            setSheetState(() => processing = true);
-                            final plan = selectedPlan == 0
-                                ? 'weekly'
-                                : 'monthly';
-                            final orderRes = await BoostService().createOrder(
-                              plan: plan,
-                            );
-                            if (!mounted) return;
-                            if (orderRes['success'] != true) {
-                              setSheetState(() => processing = false);
-                              ScaffoldMessenger.of(this.context).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    orderRes['error']?.toString() ??
-                                        'Could not start boost checkout',
-                                  ),
-                                ),
-                              );
-                              return;
-                            }
-
-                            final prefs = await SharedPreferences.getInstance();
-                            final email = prefs.getString('user_email') ?? '';
-                            final boostId = orderRes['boostId'].toString();
-                            final orderId = orderRes['orderId'].toString();
-                            final amount = orderRes['amount'] as int;
-                            final key = orderRes['key'].toString();
-
-                            BoostService().openCheckout(
-                              orderId: orderId,
-                              amount: amount,
-                              razorpayKey: key,
-                              description: selectedPlan == 0
-                                  ? '7-Day Profile Boost (5 km)'
-                                  : '30-Day Profile Boost (10 km)',
-                              userEmail: email,
-                              onSuccess: (res) async {
-                                final verified = await BoostService()
-                                    .verifyPayment(
-                                      boostId: boostId,
-                                      orderId: res.orderId ?? orderId,
-                                      paymentId: res.paymentId ?? '',
-                                      signature: res.signature ?? '',
-                                    );
-                                if (!mounted) return;
-                                setSheetState(() => processing = false);
-                                if (Navigator.canPop(sheetContext)) {
-                                  Navigator.pop(sheetContext);
-                                }
-                                ScaffoldMessenger.of(this.context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      verified['success'] == true
-                                          ? (verified['message']?.toString() ??
-                                                'Profile boost activated!')
-                                          : (verified['error']?.toString() ??
-                                                'Payment verification failed'),
-                                    ),
-                                  ),
-                                );
-                              },
-                              onError: (err) {
-                                if (!mounted) return;
-                                setSheetState(() => processing = false);
-                                ScaffoldMessenger.of(this.context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                      err.message ??
-                                          'Payment cancelled or failed',
-                                    ),
-                                  ),
-                                );
-                              },
-                            );
-                          },
-                    icon: processing
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          )
-                        : const Icon(Icons.rocket_launch_rounded),
-                    label: Text(
-                      activeBoost != null
-                          ? 'Boost Active'
-                          : 'Continue · ${selectedPlan == 0 ? '₹49 / 7 days' : '₹249 / 1 month'}',
-                    ),
-                    style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xFF203C32),
-                      foregroundColor: Colors.white,
-                      minimumSize: const Size.fromHeight(54),
-                      textStyle: const TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 15,
-                      ),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(18),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                const Center(
-                  child: Text(
-                    'Your boost starts after secure payment confirmation.',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(color: Color(0xFF818780), fontSize: 11),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _boostPlanCard({
-    required bool selected,
-    required String title,
-    required String price,
-    required String detail,
-    required String badge,
-    required VoidCallback onTap,
-  }) => InkWell(
-    onTap: onTap,
-    borderRadius: BorderRadius.circular(20),
-    child: AnimatedContainer(
-      duration: const Duration(milliseconds: 180),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      decoration: BoxDecoration(
-        color: selected ? const Color(0xFFE8F4EC) : Colors.white,
-        borderRadius: BorderRadius.circular(20),
-        border: Border.all(
-          color: selected ? const Color(0xFF3C805B) : const Color(0xFFE4E4DC),
-          width: selected ? 2 : 1,
-        ),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            selected ? Icons.radio_button_checked : Icons.radio_button_off,
-            color: selected ? const Color(0xFF3C805B) : const Color(0xFFB2B5AE),
-          ),
-          const SizedBox(width: 11),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Text(
-                      title,
-                      style: const TextStyle(
-                        color: Color(0xFF20352C),
-                        fontWeight: FontWeight.w800,
-                        fontSize: 16,
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 7,
-                        vertical: 3,
-                      ),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFE9B6),
-                        borderRadius: BorderRadius.circular(20),
+                        border: Border.all(color: const Color(0xFF9AC98D)),
                       ),
                       child: Text(
-                        badge,
+                        'Your profile is currently boosted (${activeBoost['radiusKm']} km radius) until ${activeBoost['expiresAt'].toString().split('T').first}.',
                         style: const TextStyle(
-                          color: Color(0xFF805C1B),
-                          fontWeight: FontWeight.w900,
-                          fontSize: 8,
-                          letterSpacing: .4,
+                          color: Color(0xFF214A27),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
                     ),
                   ],
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  detail,
-                  style: const TextStyle(
-                    color: Color(0xFF788078),
-                    fontSize: 12,
+                  const Text(
+                    'Select Radius',
+                    style: TextStyle(
+                      color: Color(0xFF20352C),
+                      fontWeight: FontWeight.w700,
+                      fontSize: 13,
+                    ),
                   ),
-                ),
-              ],
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: allowedRadii.map((km) {
+                      final isSelected = selectedRadiusKm == km;
+                      return ChoiceChip(
+                        label: Text('$km km (₹${km * pricePerKmPerDay}/day)'),
+                        selected: isSelected,
+                        onSelected: (_) =>
+                            setSheetState(() => selectedRadiusKm = km),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      const Text(
+                        'Duration (Days)',
+                        style: TextStyle(
+                          color: Color(0xFF20352C),
+                          fontWeight: FontWeight.w700,
+                          fontSize: 13,
+                        ),
+                      ),
+                      Text(
+                        '$selectedDays day(s) · Total ₹$totalPrice',
+                        style: const TextStyle(
+                          color: Color(0xFFD93829),
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14,
+                        ),
+                      ),
+                    ],
+                  ),
+                  Slider(
+                    value: selectedDays.toDouble(),
+                    min: 1,
+                    max: 30,
+                    divisions: 29,
+                    label: '$selectedDays day(s)',
+                    onChanged: (value) =>
+                        setSheetState(() => selectedDays = value.round()),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: (processing || activeBoost != null)
+                          ? null
+                          : () async {
+                              setSheetState(() => processing = true);
+                              final orderRes = await BoostService().createOrder(
+                                radiusKm: selectedRadiusKm,
+                                durationDays: selectedDays,
+                              );
+                              if (!mounted) return;
+                              if (orderRes['success'] != true) {
+                                setSheetState(() => processing = false);
+                                ScaffoldMessenger.of(this.context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      orderRes['error']?.toString() ??
+                                          'Could not start boost checkout',
+                                    ),
+                                  ),
+                                );
+                                return;
+                              }
+
+                              final prefs =
+                                  await SharedPreferences.getInstance();
+                              final email = prefs.getString('user_email') ?? '';
+                              final boostId = orderRes['boostId'].toString();
+                              final orderId = orderRes['orderId'].toString();
+                              final amount = orderRes['amount'] as int;
+                              final key = orderRes['key'].toString();
+
+                              BoostService().openCheckout(
+                                orderId: orderId,
+                                amount: amount,
+                                razorpayKey: key,
+                                description:
+                                    'Boost $selectedRadiusKm km for $selectedDays day(s)',
+                                userEmail: email,
+                                onSuccess: (res) async {
+                                  final verified = await BoostService()
+                                      .verifyPayment(
+                                        boostId: boostId,
+                                        orderId: res.orderId ?? orderId,
+                                        paymentId: res.paymentId ?? '',
+                                        signature: res.signature ?? '',
+                                      );
+                                  if (!mounted) return;
+                                  setSheetState(() => processing = false);
+                                  if (Navigator.canPop(sheetContext)) {
+                                    Navigator.pop(sheetContext);
+                                  }
+                                  ScaffoldMessenger.of(
+                                    this.context,
+                                  ).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        verified['success'] == true
+                                            ? (verified['message']
+                                                      ?.toString() ??
+                                                  'Profile boost activated!')
+                                            : (verified['error']?.toString() ??
+                                                  'Payment verification failed'),
+                                      ),
+                                    ),
+                                  );
+                                },
+                                onError: (err) {
+                                  if (!mounted) return;
+                                  setSheetState(() => processing = false);
+                                  ScaffoldMessenger.of(
+                                    this.context,
+                                  ).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        err.message ??
+                                            'Payment cancelled or failed',
+                                      ),
+                                    ),
+                                  );
+                                },
+                              );
+                            },
+                      icon: processing
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.rocket_launch_rounded),
+                      label: Text(
+                        activeBoost != null
+                            ? 'Boost Active'
+                            : 'Boost Now · ₹$totalPrice ($selectedRadiusKm km · ${selectedDays}d)',
+                      ),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFFD93829),
+                        foregroundColor: Colors.white,
+                        minimumSize: const Size.fromHeight(54),
+                        textStyle: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 15,
+                        ),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(18),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  const Center(
+                    child: Text(
+                      'Your boost starts after secure payment confirmation.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: Color(0xFF818780), fontSize: 11),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-          Text(
-            price,
-            style: const TextStyle(
-              color: Color(0xFF20352C),
-              fontWeight: FontWeight.w900,
-              fontSize: 22,
-            ),
-          ),
-        ],
+          );
+        },
       ),
-    ),
-  );
+    );
+  }
 
   Future<void> _launchLink(String value) async {
     final link = value.startsWith('http') ? value : 'https://$value';

@@ -28,6 +28,28 @@ class BoostService {
     return prefs.getString('auth_token');
   }
 
+  Future<Map<String, dynamic>> getPricing() async {
+    try {
+      final response = await http
+          .get(
+            Uri.parse(ApiConfig.boostPricing),
+            headers: {'Content-Type': 'application/json'},
+          )
+          .timeout(const Duration(seconds: 10));
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode == 200 && data['success'] == true) {
+        return {
+          'success': true,
+          'pricing': data['pricing'] as Map<String, dynamic>,
+        };
+      }
+      return {'success': false, 'error': data['message'] ?? 'Failed to load pricing'};
+    } catch (e) {
+      debugPrint('BoostService.getPricing error: $e');
+      return {'success': false, 'error': e.toString()};
+    }
+  }
+
   Future<Map<String, dynamic>> getStatus() async {
     try {
       final token = await _getToken();

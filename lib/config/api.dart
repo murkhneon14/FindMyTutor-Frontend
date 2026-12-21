@@ -95,6 +95,7 @@ class ApiConfig {
   static String get socketUrl => baseUrl;
 
   // Subscription endpoints
+  static String get subscriptionPlans => '$baseUrl/api/subscription/plans';
   static String get subscriptionCreate => '$baseUrl/api/subscription/create';
   static String get subscriptionVerify => '$baseUrl/api/subscription/verify';
   static String subscriptionStatus(String userId) =>
@@ -117,9 +118,23 @@ class ApiConfig {
   static String teacherVerificationDownload(String documentType) =>
       '$baseUrl/api/teacher-verification/documents/$documentType/file';
   // Boost Profile endpoints
+  static String get boostPricing => '$baseUrl/api/boost/pricing';
   static String get boostStatus => '$baseUrl/api/boost/status';
   static String get boostCreateOrder => '$baseUrl/api/boost/create-order';
   static String get boostVerify => '$baseUrl/api/boost/verify';
+
+  // Tutor Account Payment & Analytics Hub endpoints
+  static String get tutorBillingOverview =>
+      '$baseUrl/api/tutor/billing-overview';
+  static String get tutorSubscriptionCreateOrder =>
+      '$baseUrl/api/tutor/subscription/create-order';
+  static String get tutorSubscriptionVerify =>
+      '$baseUrl/api/tutor/subscription/verify';
+  static String get tutorProfileViews => '$baseUrl/api/tutor/profile-views';
+  static String get tutorStudentAlerts => '$baseUrl/api/tutor/student-alerts';
+  static String tutorStudentAlertRead(String alertId) =>
+      '$baseUrl/api/tutor/student-alerts/$alertId/read';
+  static String get tutorRedeemAd => '$baseUrl/api/tutor/redeem-ad';
 
   // Spaces endpoints
   static String get spacesPublic => '$baseUrl/api/spaces';
