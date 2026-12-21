@@ -9,6 +9,7 @@ import '../../models/chat_room.dart';
 import '../../models/quick_request.dart';
 import '../../services/location_service.dart';
 import '../../services/quick_request_service.dart';
+import '../../services/subscription_service.dart';
 import '../chat_screen.dart';
 import '../subscription/subscription_screen.dart';
 
@@ -330,34 +331,14 @@ class _QuickRequestScreenState extends State<QuickRequestScreen>
   }
 
   Future<void> _respondToLead(QuickRequestLead lead) async {
-    final messageController = TextEditingController();
+    // The dialog owns its text controller. Disposing it here, right after
+    // the dialog pops, killed it while the TextField was still animating out
+    // and caused the red '_dependents.isEmpty' error screen.
     final message = await showDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Express interest'),
-        content: TextField(
-          controller: messageController,
-          maxLength: 500,
-          maxLines: 3,
-          decoration: const InputDecoration(
-            hintText: 'Add a short message for the parent (optional)',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(dialogContext, messageController.text.trim()),
-            child: const Text('Send interest'),
-          ),
-        ],
-      ),
+      builder: (_) => const _InterestDialog(),
     );
-    messageController.dispose();
-    if (message == null) return;
+    if (message == null || !mounted) return;
 
     try {
       await _service.respond(
@@ -411,6 +392,13 @@ class _QuickRequestScreenState extends State<QuickRequestScreen>
       _showMessage('Teacher details are unavailable.', isError: true);
       return;
     }
+    // Chatting is a Premium feature: say so before opening the chat.
+    final isPremium = await SubscriptionService().isPremiumUser();
+    if (!mounted) return;
+    if (!isPremium) {
+      await _showPremiumRequired();
+      return;
+    }
     try {
       final chat = await _service.acceptTeacher(
         requestId: request.id,
@@ -420,11 +408,39 @@ class _QuickRequestScreenState extends State<QuickRequestScreen>
       await _loadData(showLoading: false);
     } on QuickRequestApiException catch (error) {
       if (error.statusCode == 403) {
-        await _openSubscription();
+        await _showPremiumRequired();
       } else {
         _showMessage(error.message, isError: true);
       }
     }
+  }
+
+  /// Explains that chatting needs Premium, then offers the subscription page.
+  Future<void> _showPremiumRequired() async {
+    final upgrade = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        icon: const Icon(Icons.lock_outline_rounded,
+            color: AppTheme.primaryColor, size: 32),
+        title: const Text('Premium needed to chat'),
+        content: const Text(
+          'This tutor is ready to talk. Get Premium to open the chat and message them directly.',
+          textAlign: TextAlign.center,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Maybe later'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text('Get Premium'),
+          ),
+        ],
+      ),
+    );
+    if (upgrade == true) await _openSubscription();
   }
 
   Future<void> _openChat(ChatRoom chat) async {
@@ -1348,4 +1364,49 @@ class _QuickRequestScreenState extends State<QuickRequestScreen>
           ),
         ),
       );
+}
+
+/// "Express interest" dialog. It owns its text controller so the controller
+/// lives exactly as long as the TextField, including the close animation.
+class _InterestDialog extends StatefulWidget {
+  const _InterestDialog();
+
+  @override
+  State<_InterestDialog> createState() => _InterestDialogState();
+}
+
+class _InterestDialogState extends State<_InterestDialog> {
+  final TextEditingController _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Express interest'),
+      content: TextField(
+        controller: _controller,
+        maxLength: 500,
+        maxLines: 3,
+        decoration: const InputDecoration(
+          hintText: 'Add a short message for the parent (optional)',
+          border: OutlineInputBorder(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Cancel'),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _controller.text.trim()),
+          child: const Text('Send interest'),
+        ),
+      ],
+    );
+  }
 }
