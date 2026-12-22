@@ -391,10 +391,15 @@ class _TutorPaymentHubScreenState extends State<TutorPaymentHubScreen>
                         color: Color(0xFFD93829),
                       ),
                       const SizedBox(width: 8),
-                      Text(
-                        'Boost My Profile (₹55 / km / day)',
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.bold,
+                      // Expanded lets the title wrap on narrow screens instead
+                      // of overflowing the card.
+                      Expanded(
+                        child: Text(
+                          'Boost My Profile (₹55 / km / day)',
+                          style:
+                              Theme.of(context).textTheme.titleMedium?.copyWith(
+                                    fontWeight: FontWeight.bold,
+                                  ),
                         ),
                       ),
                     ],

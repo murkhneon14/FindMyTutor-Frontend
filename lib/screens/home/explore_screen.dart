@@ -2045,23 +2045,6 @@ class _ExploreScreenState extends State<ExploreScreen>
                   Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      const Text(
-                        '₹499',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 21,
-                          fontWeight: FontWeight.w900,
-                        ),
-                      ),
-                      Text(
-                        '/ month',
-                        style: TextStyle(
-                          color: Colors.white.withOpacity(0.78),
-                          fontSize: 10,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
                       SizedBox(
                         height: 32,
                         child: FilledButton(
@@ -2123,7 +2106,7 @@ class _ExploreScreenState extends State<ExploreScreen>
   Future<void> _contactToAdvertise(String state) async {
     final uri = Uri.https('wa.me', '/918798053612', {
       'text':
-          'Hi, I want to advertise in $state on FindMyTutor. I saw the ₹499/month banner offer.',
+          'Hi, I want to advertise in $state on FindMyTutor.',
     });
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
