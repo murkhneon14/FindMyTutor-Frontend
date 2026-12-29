@@ -2,16 +2,19 @@ import 'package:flutter/material.dart';
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:provider/provider.dart';
+import '../../config/features.dart';
 import '../../config/theme.dart' show ThemeNotifier, AppTheme;
 import '../../config/api.dart';
 import '../auth/auth_choice_screen.dart';
 import 'main_navigation.dart';
 import 'profile_details_screen.dart';
+import 'blocked_users_screen.dart';
 import 'faq_screen.dart';
 import 'privacy_policy_screen.dart';
 import 'terms_screen.dart';
 import '../subscription/subscription_screen.dart';
 import '../../services/auth_service.dart';
+import '../../services/moderation_service.dart';
 import '../../services/app_cache.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../services/subscription_service.dart';
@@ -38,6 +41,7 @@ class _AccountScreenState extends State<AccountScreen>
   // (after editing the profile, subscribing, ...) always hit the server.
   bool _meLoadedOnce = false;
   bool _isPremium = false;
+  bool _deletingAccount = false;
   SubscriptionModel? _subscription;
   Map<String, dynamic>? _user;
 
@@ -396,7 +400,8 @@ class _AccountScreenState extends State<AccountScreen>
                   onPressed: () {
                     SharePlus.instance.share(
                       ShareParams(
-                        text: 'Check out FindMyTutor - Find the best tutors near you!\n\nhttps://play.google.com/store/apps/details?id=com.findmytutor.app&hl=en_IN',
+                        text: appInviteText,
+                        sharePositionOrigin: shareOrigin(context),
                       ),
                     );
                   },
@@ -533,7 +538,9 @@ class _AccountScreenState extends State<AccountScreen>
               _buildMenuItem(
                 Icons.account_balance_wallet_outlined,
                 'Tutor Payments & Billing',
-                'Plans (₹49/₹99/₹149), Razorpay & Ad Credits',
+                useApplePurchases
+                    ? 'Plans and billing'
+                    : 'Plans (₹49/₹99/₹149), Razorpay & Ad Credits',
                 () => Navigator.push(
                   context,
                   MaterialPageRoute(
@@ -542,7 +549,7 @@ class _AccountScreenState extends State<AccountScreen>
                   ),
                 ).then((_) => _bootstrap()),
               ),
-              _buildMenuItem(
+              if (boostPurchaseEnabled) _buildMenuItem(
                 Icons.rocket_launch_outlined,
                 'Boost My Profile',
                 'Get highlighted in search at ₹55/km/day',
@@ -595,6 +602,15 @@ class _AccountScreenState extends State<AccountScreen>
               'Terms & Conditions',
               'Read our terms and conditions',
               () => _navigateToTerms(context),
+            ),
+            _buildMenuItem(
+              Icons.block,
+              'Blocked Users',
+              'See or unblock people you\'ve blocked',
+              () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const BlockedUsersScreen()),
+              ),
             ),
             _buildMenuItem(
               Icons.info_outline,
@@ -704,7 +720,58 @@ class _AccountScreenState extends State<AccountScreen>
                 ),
               ),
             ),
+            const SizedBox(height: 8),
+            TextButton(
+              onPressed: _deletingAccount ? null : _deleteAccount,
+              child: Text(
+                _deletingAccount ? 'Deleting account…' : 'Delete Account',
+                style: TextStyle(color: AppTheme.errorColor),
+              ),
+            ),
           ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _deleteAccount() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Delete your account?'),
+        content: const Text(
+          'This permanently deletes your profile, Space, messages and any active plan. It can\'t be undone, and unused plan time isn\'t refunded.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: const Text(
+              'Delete account',
+              style: TextStyle(color: Colors.red),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _deletingAccount = true);
+    final deleted = await ModerationService.instance.deleteAccount();
+    if (deleted) await AuthService().signOut();
+    if (!mounted) return;
+    setState(() {
+      _deletingAccount = false;
+      if (deleted) _isLoggedIn = false;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          deleted
+              ? 'Your account has been deleted.'
+              : 'Your account couldn\'t be deleted. Please try again, or email support@findmytutor.com.',
         ),
       ),
     );

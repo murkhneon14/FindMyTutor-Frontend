@@ -9,6 +9,7 @@ import '../services/socket_service.dart';
 import '../services/global_notification_manager.dart';
 import '../config/api.dart';
 import '../utils/quick_replies.dart';
+import '../widgets/user_safety_menu.dart';
 
 class ChatScreen extends StatefulWidget {
   final String chatId;
@@ -348,6 +349,17 @@ class _ChatScreenState extends State<ChatScreen> {
         ),
         elevation: 1,
         backgroundColor: Theme.of(context).primaryColor,
+        actions: [
+          UserSafetyMenu(
+            userId: widget.otherUser.id,
+            userName: widget.otherUser.name,
+            contextType: 'chat',
+            contextId: widget.chatId,
+            onBlocked: () {
+              if (mounted) Navigator.of(context).pop();
+            },
+          ),
+        ],
       ),
       body: _isLoading
           ? const Center(child: CircularProgressIndicator())

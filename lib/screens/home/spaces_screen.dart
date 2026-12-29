@@ -12,8 +12,12 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../config/api.dart';
+import '../../config/features.dart';
 import '../../services/boost_service.dart';
 import '../../services/app_cache.dart';
+import '../../services/apple_purchase_service.dart';
+import '../../services/moderation_service.dart';
+import '../../widgets/user_safety_menu.dart';
 import '../../services/portfolio_pass_service.dart';
 import '../subscription/subscription_screen.dart';
 
@@ -125,11 +129,12 @@ class _SpacesScreenState extends State<SpacesScreen>
         currentUserId,
         useCache: useCache,
       );
+      final blocked = await ModerationService.instance.cachedBlockedIds();
       if (!mounted) return;
       setState(() {
         _communitySpaces
           ..clear()
-          ..addAll(published);
+          ..addAll(published.where((space) => !blocked.contains(space['_id'])));
         _loadingCommunitySpaces = false;
         _communitySpacesLoadFailed = false;
       });
@@ -2190,6 +2195,13 @@ class _SpacesScreenState extends State<SpacesScreen>
   Future<void> _showPortfolioCheckoutInfo() async {
     var processing = false;
     String? error;
+    var price = '₹149';
+    if (useApplePurchases) {
+      const product = ApplePurchaseService.portfolioPassProduct;
+      final prices = await ApplePurchaseService.instance.loadPrices({product});
+      if (!mounted) return;
+      price = prices[product] ?? price;
+    }
     final purchased = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -2265,7 +2277,7 @@ class _SpacesScreenState extends State<SpacesScreen>
                     textBaseline: TextBaseline.alphabetic,
                     children: [
                       Text(
-                        '₹149',
+                        price,
                         style: GoogleFonts.fredoka(
                           fontSize: 30,
                           fontWeight: FontWeight.w700,
@@ -2317,7 +2329,7 @@ class _SpacesScreenState extends State<SpacesScreen>
                       label: Text(
                         processing
                             ? 'Confirming payment…'
-                            : 'Continue · ₹149/month',
+                            : 'Continue · $price/month',
                       ),
                       style: FilledButton.styleFrom(
                         backgroundColor: const Color(0xFF8FF04B),
@@ -2367,6 +2379,21 @@ class _SpacesScreenState extends State<SpacesScreen>
       setProcessing(true);
       setError(null);
     });
+    if (useApplePurchases) {
+      final result = await ApplePurchaseService.instance.buy(
+        ApplePurchaseService.portfolioPassProduct,
+      );
+      if (!mounted || !sheetContext.mounted) return;
+      if (result.isSuccess) {
+        Navigator.of(sheetContext).pop(true);
+      } else {
+        setSheetState(() {
+          setProcessing(false);
+          setError(result.message);
+        });
+      }
+      return;
+    }
     final order = await _portfolioPassService.createOrder();
     if (!mounted || !sheetContext.mounted) return;
     if (order['success'] != true) {
@@ -2622,7 +2649,15 @@ class _SpacesScreenState extends State<SpacesScreen>
         ),
         const Spacer(),
         if (_isPublicSpaceView)
-          const SizedBox(width: 42)
+          UserSafetyMenu(
+            userId: '${widget.publicSpace!['_id'] ?? ''}',
+            userName: _name,
+            contextType: 'space',
+            iconColor: Colors.white,
+            onBlocked: () {
+              if (mounted) Navigator.of(context).pop();
+            },
+          )
         else
           _glassIcon(
             _editing || _hasPortfolioAccess
@@ -2771,7 +2806,7 @@ class _SpacesScreenState extends State<SpacesScreen>
                     '',
                     onTap: _editProfile,
                   ),
-                if (!_isPublicSpaceView) _boostPill(),
+                if (!_isPublicSpaceView && boostPurchaseEnabled) _boostPill(),
                 if (_social.isNotEmpty)
                   _linkPill(Icons.camera_alt_outlined, 'Socials', _social),
               ],
@@ -3246,6 +3281,7 @@ class _SpacesScreenState extends State<SpacesScreen>
       ShareParams(
         text: 'Take a peek at ${_name}\'s little corner on FindMyTutor ✿',
         subject: '${_name}\'s Space',
+        sharePositionOrigin: shareOrigin(context),
       ),
     );
   }

@@ -102,6 +102,14 @@ class ApiConfig {
       '$baseUrl/api/subscription/status/$userId';
   static String get subscriptionCancel => '$baseUrl/api/subscription/cancel';
 
+  // Apple in-app purchase, account deletion and moderation.
+  // Request and response formats: docs/IOS_BACKEND_API.md
+  static String get applePurchaseVerify => '$baseUrl/api/iap/apple/verify';
+  static String get deleteAccount => '$baseUrl/api/auth/account';
+  static String get moderationReport => '$baseUrl/api/moderation/reports';
+  static String get moderationBlocks => '$baseUrl/api/moderation/blocks';
+  static String moderationBlock(String userId) => '$moderationBlocks/$userId';
+
   // Banner endpoints
   static String get bannersNearby => '$baseUrl/api/banners/nearby';
   static String bannerImpression(String id) =>

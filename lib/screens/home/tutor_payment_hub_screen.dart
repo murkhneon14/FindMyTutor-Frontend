@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../config/features.dart';
 import '../../config/theme.dart';
 import '../../services/boost_service.dart';
 import '../../services/tutor_account_service.dart';
@@ -8,7 +9,8 @@ import '../subscription/subscription_screen.dart';
 class TutorPaymentHubScreen extends StatefulWidget {
   const TutorPaymentHubScreen({super.key, this.initialTab = 0});
 
-  /// 0 = Plans & Payments, 1 = Boost Profile, 2 = Alerts & Views
+  /// 0 = Plans & Payments, 1 = Boost Profile, 2 = Alerts & Views.
+  /// Where Boost is hidden, 1 opens Plans & Payments instead.
   final int initialTab;
 
   @override
@@ -40,10 +42,11 @@ class _TutorPaymentHubScreenState extends State<TutorPaymentHubScreen>
   @override
   void initState() {
     super.initState();
+    final tab = widget.initialTab.clamp(0, 2);
     _tabController = TabController(
-      length: 3,
+      length: boostPurchaseEnabled ? 3 : 2,
       vsync: this,
-      initialIndex: widget.initialTab.clamp(0, 2),
+      initialIndex: boostPurchaseEnabled ? tab : (tab == 2 ? 1 : 0),
     );
     _loadAll();
   }
@@ -182,10 +185,10 @@ class _TutorPaymentHubScreenState extends State<TutorPaymentHubScreen>
         title: const Text('Tutor Payments & Perks'),
         bottom: TabBar(
           controller: _tabController,
-          tabs: const [
-            Tab(text: 'Plans & Billing'),
-            Tab(text: 'Boost Profile'),
-            Tab(text: 'Alerts & Views'),
+          tabs: [
+            const Tab(text: 'Plans & Billing'),
+            if (boostPurchaseEnabled) const Tab(text: 'Boost Profile'),
+            const Tab(text: 'Alerts & Views'),
           ],
         ),
       ),
@@ -212,7 +215,7 @@ class _TutorPaymentHubScreenState extends State<TutorPaymentHubScreen>
                   controller: _tabController,
                   children: [
                     _buildPlansAndBillingTab(),
-                    _buildBoostTab(),
+                    if (boostPurchaseEnabled) _buildBoostTab(),
                     _buildAlertsAndViewsTab(),
                   ],
                 ),
@@ -299,13 +302,15 @@ class _TutorPaymentHubScreenState extends State<TutorPaymentHubScreen>
               ],
             ),
           ),
-          const SizedBox(height: 16),
-          Text(
-            'Recent Boost Payments',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          const SizedBox(height: 8),
-          if (boosts.isEmpty)
+          if (boostPurchaseEnabled || boosts.isNotEmpty) ...[
+            const SizedBox(height: 16),
+            Text(
+              'Recent Boost Payments',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+          ],
+          if (boosts.isEmpty && boostPurchaseEnabled)
             const Card(
               child: Padding(
                 padding: EdgeInsets.all(16),

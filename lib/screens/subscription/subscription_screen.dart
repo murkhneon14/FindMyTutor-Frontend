@@ -1,13 +1,22 @@
 import 'package:flutter/material.dart';
 import 'package:razorpay_flutter/razorpay_flutter.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../config/features.dart';
 import '../../models/subscription_model.dart';
+import '../../services/apple_purchase_service.dart';
 import '../../services/subscription_service.dart';
 
 class SubscriptionScreen extends StatefulWidget {
-  const SubscriptionScreen({super.key, this.initialPlanTier});
+  const SubscriptionScreen({
+    super.key,
+    this.initialPlanTier,
+    this.applePurchases,
+  });
 
   final String? initialPlanTier;
+
+  /// Replaces the App Store in tests.
+  final ApplePurchaseService? applePurchases;
 
   @override
   State<SubscriptionScreen> createState() => _SubscriptionScreenState();
@@ -22,6 +31,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   String? _userId;
   List<Map<String, dynamic>> _plans = SubscriptionService.defaultPlans;
   late String _selectedTier;
+  Map<String, String> _applePrices = {};
+  late final ApplePurchaseService _applePurchases =
+      widget.applePurchases ?? ApplePurchaseService.instance;
 
   static const Color _themeGreen = Color(0xFF2E7D32);
 
@@ -29,13 +41,13 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   void initState() {
     super.initState();
     _selectedTier = widget.initialPlanTier ?? 'growth';
-    _subscriptionService.initialize();
+    if (!useApplePurchases) _subscriptionService.initialize();
     _loadData();
   }
 
   @override
   void dispose() {
-    _subscriptionService.dispose();
+    if (!useApplePurchases) _subscriptionService.dispose();
     super.dispose();
   }
 
@@ -48,6 +60,12 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
       final plans = await _subscriptionService.getPlans();
       if (mounted) {
         setState(() => _plans = plans);
+      }
+      if (useApplePurchases) {
+        final prices = await _applePurchases.loadPrices(
+          ApplePurchaseService.planProducts.values.toSet(),
+        );
+        if (mounted) setState(() => _applePrices = prices);
       }
 
       if (_userId != null) {
@@ -69,6 +87,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
               widget.initialPlanTier == null) {
             _selectedTier = 'growth';
           }
+          _selectedTier = _selectedPlan['tier'].toString();
         });
       }
     } catch (_) {
@@ -83,6 +102,29 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     orElse: () => _plans.first,
   );
 
+  /// The App Store's own price on iOS, the rupee price elsewhere.
+  String _priceOf(Map<String, dynamic> plan) =>
+      _applePrices[ApplePurchaseService.planProducts[plan['tier']]] ??
+      '₹${plan['priceInr']}';
+
+  Future<void> _buyWithApple(Map<String, dynamic> plan) async {
+    final productId = ApplePurchaseService.planProducts[plan['tier']];
+    if (productId == null) {
+      _showError('This plan isn\'t available on the App Store.');
+      return;
+    }
+    setState(() => _isLoading = true);
+    final result = await _applePurchases.buy(productId);
+    if (!mounted) return;
+    setState(() => _isLoading = false);
+    if (result.isSuccess) {
+      await _loadData();
+      if (mounted) _showSuccess('${plan['name']} activated for 30 days!');
+    } else if (result.message != null) {
+      _showError(result.message!);
+    }
+  }
+
   Future<void> _buySelectedPlan() async {
     if (_userId == null) {
       _showError('User not found. Please login again.');
@@ -90,6 +132,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
     }
 
     final plan = _selectedPlan;
+    if (useApplePurchases) return _buyWithApple(plan);
     final planTier = plan['tier'].toString();
     final planName = plan['name'].toString();
     final priceInr = plan['priceInr'];
@@ -176,9 +219,11 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   }
 
   void _showError(String message) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text(message), backgroundColor: Colors.red),
-    );
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(
+        SnackBar(content: Text(message), backgroundColor: Colors.red),
+      );
   }
 
   void _showSuccess(String message) {
@@ -195,7 +240,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   Widget build(BuildContext context) {
     final bottomPadding = MediaQuery.of(context).padding.bottom;
     final selectedPlan = _selectedPlan;
-    final selectedPrice = selectedPlan['priceInr'];
+    final selectedPrice = _priceOf(selectedPlan);
     final selectedName = selectedPlan['name'];
     final isSameActivePlan = _isPremium && _currentPlanTier == _selectedTier;
 
@@ -222,8 +267,8 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                   ),
                   child: Text(
                     isSameActivePlan
-                        ? 'Extend $selectedName (+30 days) · ₹$selectedPrice'
-                        : '${_isPremium ? 'Switch / Upgrade to' : 'Subscribe'} $selectedName · ₹$selectedPrice',
+                        ? 'Extend $selectedName (+30 days) · $selectedPrice'
+                        : '${_isPremium ? 'Switch / Upgrade to' : 'Subscribe'} $selectedName · $selectedPrice',
                     style: const TextStyle(
                       fontSize: 16,
                       fontWeight: FontWeight.bold,
@@ -246,7 +291,9 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                 ),
                 const SizedBox(height: 6),
                 Text(
-                  'One-time 30-day plans powered by Razorpay • No auto-renewal',
+                  useApplePurchases
+                      ? 'One-time 30-day plans • No auto-renewal'
+                      : 'One-time 30-day plans powered by Razorpay • No auto-renewal',
                   style: TextStyle(fontSize: 13, color: Colors.grey.shade600),
                 ),
                 const SizedBox(height: 18),
@@ -259,14 +306,16 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: Colors.blue.withOpacity(0.2)),
                   ),
-                  child: const Row(
+                  child: Row(
                     children: [
-                      Icon(Icons.shield_outlined, color: Colors.blue, size: 20),
-                      SizedBox(width: 10),
+                      const Icon(Icons.shield_outlined, color: Colors.blue, size: 20),
+                      const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          'Payments secured by Razorpay. No card details stored.',
-                          style: TextStyle(fontSize: 12),
+                          useApplePurchases
+                              ? 'Payment is charged to your Apple Account.'
+                              : 'Payments secured by Razorpay. No card details stored.',
+                          style: const TextStyle(fontSize: 12),
                         ),
                       ),
                     ],
@@ -321,7 +370,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
   Widget _buildPlanCard(Map<String, dynamic> plan) {
     final tier = plan['tier'].toString();
     final name = plan['name'].toString();
-    final price = plan['priceInr'];
+    final price = _priceOf(plan);
     final features = (plan['features'] as List<dynamic>? ?? [])
         .map((e) => e.toString())
         // Free advertisement credits were dropped from the plans; hide the
@@ -410,7 +459,7 @@ class _SubscriptionScreenState extends State<SubscriptionScreen> {
               textBaseline: TextBaseline.alphabetic,
               children: [
                 Text(
-                  '₹$price',
+                  price,
                   style: TextStyle(
                     fontSize: 30,
                     fontWeight: FontWeight.w800,

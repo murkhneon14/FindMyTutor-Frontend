@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import '../../config/theme.dart';
 import '../../models/subject.dart';
 import 'package:geolocator/geolocator.dart';
+import '../../services/moderation_service.dart';
 import '../../services/location_service.dart';
 import 'package:http/http.dart' as http;
 import 'dart:convert';
@@ -411,7 +412,13 @@ class _ExploreScreenState extends State<ExploreScreen>
 
   Future<void> _loadPremiumStatus() async {
     final isPremium = await SubscriptionService().isPremiumUser();
-    if (mounted) setState(() => _hasPremiumAccess = isPremium);
+    final blocked = await ModerationService.instance.cachedBlockedIds();
+    if (mounted) {
+      setState(() {
+        _hasPremiumAccess = isPremium;
+        _blockedIds = blocked;
+      });
+    }
   }
 
   void _openQuickRequestPanel() {
@@ -802,11 +809,20 @@ class _ExploreScreenState extends State<ExploreScreen>
     return double.tryParse(value?.toString() ?? '') ?? double.infinity;
   }
 
-  /// Search result order: Boosted profiles first (paid placement), then
+  Set<String> _blockedIds = {};
+
+  bool _isBlocked(Map<String, dynamic> item) {
+    final user = item['userId'];
+    final id = user is Map ? user['_id'] : (user ?? item['_id']);
+    return _blockedIds.contains('$id');
+  }
+
+  /// Blocked users are left out. Search result order: Boosted profiles first (paid placement), then
   /// Premium members, then nearest first.
   List<Map<String, dynamic>> _sortResults(
     List<Map<String, dynamic>> results,
   ) {
+    results.removeWhere(_isBlocked);
     results.sort((a, b) {
       final aBoost = _isBoosted(a);
       final bBoost = _isBoosted(b);
