@@ -5,6 +5,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import '../../config/features.dart';
+import '../../services/apple_purchase_service.dart';
+import '../../services/moderation_service.dart';
 import '../../config/theme.dart';
 import '../../services/global_notification_manager.dart';
 import '../../services/fcm_service.dart';
@@ -60,6 +63,10 @@ class _MainNavigationState extends State<MainNavigation>
 
         // Ask users on an older Play Store version to update.
         AppUpdateService.checkForUpdate(context);
+
+        // Confirm any Apple payment left over from an earlier session.
+        if (useApplePurchases) ApplePurchaseService.instance.start();
+        ModerationService.instance.loadBlocked();
 
         // Handle pending initial message from terminated state
         // Wait a bit more to ensure navigator is fully ready

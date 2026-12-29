@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import '../models/chat_room.dart';
+import '../services/moderation_service.dart';
 import '../services/chat_service.dart';
 import '../services/socket_service.dart';
 import '../config/api.dart';
@@ -114,8 +115,16 @@ class _ChatListScreenState extends State<ChatListScreen> {
 
   Future<void> _loadChats() async {
     final chats = await _chatService.getUserChats(widget.currentUserId);
+    final blocked = await ModerationService.instance.cachedBlockedIds();
+    if (!mounted) return;
     setState(() {
-      _chats = chats;
+      _chats = chats
+          .where(
+            (chat) => !blocked.contains(
+              chat.getOtherParticipant(widget.currentUserId)?.id,
+            ),
+          )
+          .toList();
       _isLoading = false;
     });
   }
